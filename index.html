@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-<base target="_top">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Mi Coach</title>
 <meta name="theme-color" content="#1f7a5a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -111,14 +111,35 @@ svg.chart{width:100%;height:140px;display:block}
 .warnbox{background:var(--warn-2);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:13px;margin-top:8px}
 .okbox{background:var(--acc-2);color:var(--acc);border-radius:12px;padding:10px 12px;font-size:13px;margin-top:8px}
 </style>
+<style>
+.sync{font-size:11px;padding:3px 8px;border-radius:20px;background:var(--chip);color:var(--sub);cursor:pointer;display:none}
+.sync.on{display:inline-block}.sync.warn{background:var(--warn-2);color:var(--warn)}
+.tabs3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;background:var(--chip);border-radius:12px;padding:3px;margin:6px 0}
+.tabs3 button{border:0;background:none;border-radius:9px;padding:8px 2px;font-weight:600;font-size:13px;color:var(--sub);cursor:pointer}
+.tabs3 button.on{background:var(--card);color:var(--ink);box-shadow:var(--shadow)}
+.login{max-width:380px;margin:12vh auto 0;text-align:center}
+.login .logo{width:72px;height:72px;border-radius:18px;margin-bottom:8px}
+.login .in{text-align:center}
+.code{letter-spacing:8px;font-size:24px!important;font-weight:700}
+.rrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.rrow:first-of-type{border-top:0}
+.rrow .t{flex:1;min-width:0}.rrow .t b{font-weight:600;font-size:14px}
+.rrow.off .t{opacity:.5}
+.sw{position:relative;width:42px;height:24px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:var(--line);border-radius:20px;transition:.15s;cursor:pointer}
+.sw i:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(18px)}
+input.hora{width:84px;padding:7px 6px;text-align:center}
+</style>
 </head>
 <body>
 <div class="loading" id="loading"><i></i></div>
 <div class="app">
-  <header><h1 id="titulo">Mi Coach</h1><div class="nav" id="fechaNav"></div></header>
+  <header><h1 id="titulo">Mi Coach</h1><span class="sync" id="sync" onclick="sincronizar(true)"></span><div class="nav" id="fechaNav"></div></header>
   <main id="main"><div class="empty">Cargando…</div></main>
 </div>
-<nav class="tabs"><div class="in">
+<nav class="tabs" id="tabs"><div class="in">
   <button data-s="hoy"><span>🍽️</span>Hoy</button>
   <button data-s="registro"><span>⚖️</span>Registro</button>
   <button data-s="entreno"><span>🏋️</span>Entreno</button>
@@ -128,87 +149,220 @@ svg.chart{width:100%;height:140px;display:block}
 <div class="sheet-bg" id="sheetBg"><div class="sheet" id="sheet"></div></div>
 <div class="toast" id="toast"></div>
 
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js"></script>
 <script>
-var SECCION = '<?= seccion ?>', SUB = '<?= sub ?>';
-var EN_APPS_SCRIPT = !!(window.google && google.script && google.script.run);
-(function(){ // en GitHub Pages: sección por ?s= y conexión por #c=
-  var q = new URLSearchParams(location.search);
-  if (!/^(hoy|registro|entreno|semana|mas)$/.test(SECCION)) SECCION = q.get('s') || 'hoy';
-  if (SUB.indexOf('<?') === 0) SUB = q.get('sub') || '';
-  var m = location.hash.match(/#c=([\w-]+)/);
-  if (m) { try { var c = JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/'))); localStorage.setItem('conf', JSON.stringify(c)); } catch(e) {} history.replaceState(null, '', location.pathname + location.search); }
-})();
-var S = { seccion: SECCION, fecha: null, data: {}, semanaLunes: null, masTab: SUB || 'compras', listaTipo: 'semanal', diaRutina: null, alimentos: null };
+var CONF = window.MI_COACH || {};
+var Q = new URLSearchParams(location.search);
+var S = { seccion: Q.get('s') || 'hoy', fecha: null, data: {}, semanaLunes: null, masTab: Q.get('sub') || 'compras', listaTipo: 'semanal', diaRutina: null, alimentos: null };
+if (!/^(hoy|registro|entreno|semana|mas)$/.test(S.seccion)) S.seccion = 'hoy';
 var EMO = { Desayuno: '☕', Almuerzo: '🍽️', Merienda: '🧉', Cena: '🌙', Snack: '🍎' };
+var sb = null, CORE = null, core = null, D = null, UID = null, cola = [], ultimaDescarga = 0;
 
 /* ---------- utilidades ---------- */
 function $(id){ return document.getElementById(id); }
-function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function jsq(s){ return esc(String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")); }
 function n0(x){ return String(Math.round(Number(x)||0)).replace(/\B(?=(\d{3})+(?!\d))/g,'.'); }
 function n1(x){ var v=Math.round((Number(x)||0)*10)/10; return String(v).replace('.',','); }
-function hoyStr(){ var d=new Date(); var t=new Date(d.getTime()-(d.getTimezoneOffset()*60000)); return t.toISOString().slice(0,10); }
+function hoyStr(){ return core ? core.hoyK() : new Date().toISOString().slice(0,10); }
 function addDias(k,n){ var p=k.split('-').map(Number); var d=new Date(Date.UTC(p[0],p[1]-1,p[2]+n,12)); return d.toISOString().slice(0,10); }
-function toast(m){ var t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove('on');},2600); }
+function toast(m){ var t=$('toast'); t.textContent=m; t.classList.add('on'); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove('on');},2800); }
 var cargando=0;
-function fin(){ if(--cargando<=0){cargando=0;$('loading').classList.remove('on');} }
-function call(fn){
-  var args=[].slice.call(arguments,1);
-  cargando++; $('loading').classList.add('on');
-  if(!EN_APPS_SCRIPT){
-    var conf=lsGet('conf',null);
-    if(!conf){ fin(); pantallaConexion(); return Promise.reject('sin conexión'); }
-    return fetch(conf.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({k:conf.k,fn:fn,args:args})})
-      .then(function(r){ return r.json(); })
-      .then(function(o){ fin(); if(!o.ok){ var er=new Error(o.err); er.auth=o.auth; if(o.auth) pantallaConexion(o.err); throw er; } return o.r; },
-            function(e){ fin(); throw new Error('Sin conexión. Revisá internet e intentá de nuevo.'); })
-      .catch(function(e){ if(!e.auth) toast('⚠️ '+(e&&e.message||'Sin conexión')); throw e; });
-  }
-  return new Promise(function(res,rej){
-    google.script.run.withSuccessHandler(function(r){ if(--cargando<=0){cargando=0;$('loading').classList.remove('on');} res(r); })
-      .withFailureHandler(function(e){ if(--cargando<=0){cargando=0;$('loading').classList.remove('on');} toast('⚠️ '+(e&&e.message||e)); rej(e); })[fn].apply(null,args);
-  });
-}
+function carga(on){ cargando=Math.max(0,cargando+(on?1:-1)); $('loading').classList.toggle('on',cargando>0); }
 function lsGet(k,d){ try{ var v=localStorage.getItem(k); return v?JSON.parse(v):d; }catch(e){ return d; } }
 function lsSet(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
-function claveCache(fn,args){ return 'c:'+fn+':'+JSON.stringify(args); }
-function guardarCache(fn,args,d){ lsSet(claveCache(fn,args),d); }
-/** Pinta lo que haya guardado y después lo actualizado (si cambió y no estás escribiendo). */
-function cargar(fn,args,pintar){
-  var sec=S.seccion, k=claveCache(fn,args), c=lsGet(k,null), pintado=c?JSON.stringify(c):'';
-  if(c) pintar(c); else $('main').innerHTML='<div class="empty">Cargando…</div>';
-  return call.apply(null,[fn].concat(args)).then(function(d){
-    lsSet(k,d);
-    if(S.seccion!==sec || JSON.stringify(d)===pintado) return;
-    var a=document.activeElement; if(c && a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && $('main').contains(a)) return;
-    pintar(d);
-  }).catch(function(){});
-}
-function pantallaConexion(err){
-  $('titulo').textContent='Conectar'; navFecha(false);
-  $('main').innerHTML='<div class="card"><b>📱 Conectá la app</b><div class="sub" style="margin-top:6px">'+(err?esc(err)+'<br><br>':'')+
-    'El bot te mandó un botón “Conectar la app”. Mantenelo apretado → <b>Copiar enlace</b>, y pegalo acá:</div>'+
-    '<textarea class="in" id="linkConf" placeholder="https://…#c=…" style="margin-top:10px;min-height:60px"></textarea>'+
-    '<div class="btns"><button class="btn pri full" onclick="conectarDesdeLink()">Conectar</button></div></div>';
-}
-function conectarDesdeLink(){
-  var m=($('linkConf').value||'').match(/#c=([\w-]+)/);
-  if(!m){ toast('Ese link no tiene la clave. Copiá el del botón del bot.'); return; }
-  try{ lsSet('conf',JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))); }catch(e){ toast('No pude leer el link'); return; }
-  Object.keys(localStorage).forEach(function(k){ if(k.indexOf('c:')===0) localStorage.removeItem(k); });
-  toast('✅ Conectada'); ir('hoy');
-}
+function lsDel(k){ try{ localStorage.removeItem(k); }catch(e){} }
 function abrirSheet(html){ $('sheet').innerHTML='<button class="close" onclick="cerrarSheet()">✕</button>'+html; $('sheetBg').classList.add('on'); }
 function cerrarSheet(){ $('sheetBg').classList.remove('on'); }
 $('sheetBg').addEventListener('click',function(e){ if(e.target.id==='sheetBg') cerrarSheet(); });
 
+/* ================= DATOS: memoria + base ================= */
+// Las cuentas se hacen en el celular (instantáneo) y cada cambio se guarda en la base en segundo plano.
+var CLAVES = { config:['user_id'], semana:['user_id','fecha','comida'], diario:['user_id','fecha'], plantilla:['user_id','semana','dia','comida'] };
+var COLS = {
+  config:['user_id','kcal_dia','prot_dia','max_dia_permitido','ahorro_max_dia','kcal_familia','kcal_libre','fecha_inicio','peso_objetivo','pasos_objetivo','presupuesto_mes','margen_compras','usar_whey','dieta_modo','dieta_compra','stock_fecha','zona_horaria','telegram_chat_id','telegram_codigo','gustos'],
+  alimentos:['id','user_id','nombre','categoria','kcal','prot','carb','grasa','frecuencia','unidad','g_por_unidad','fijo_mensual_g','stock_g','fuente','pieza','g_por_pieza','perecedero_dias'],
+  recetas:['id','user_id','codigo','nombre','comida','tiempo','pasos','prep','origen','activa'],
+  ingredientes:['id','user_id','receta_id','alimento_id','gramos'],
+  plantilla:['user_id','semana','dia','comida','especial','receta_id'],
+  semana:['user_id','fecha','comida','receta_id','especial'],
+  rutina:['id','user_id','dia','orden','ejercicio','series','reps_min','reps_max','descanso_s','nota'],
+  comidas:['id','user_id','fecha','hora','comida','descripcion','gramos','kcal','prot','carb','grasa','origen','receta_id','creado'],
+  diario:['user_id','fecha','peso','pasos','cintura','sueno','cardio_min','entreno','nota'],
+  entrenos:['id','user_id','fecha','ejercicio','peso','reps','nota'],
+  gastos:['id','user_id','fecha','monto','categoria','nota'],
+  recordatorios:['id','user_id','dias','hora','tipo','activo','descripcion','ultimo_envio']
+};
+function claveDe(tabla,fila){ return tabla+':'+(CLAVES[tabla]||['id']).map(function(k){ return fila[k]; }).join('|'); }
+function encolar(op){
+  if(op.tipo==='upsert'){
+    var f={}; COLS[op.tabla].forEach(function(c){ if(op.fila[c]!==undefined) f[c]=op.fila[c]; }); f.user_id=UID; op={tipo:'upsert',tabla:op.tabla,fila:f};
+    var k=claveDe(op.tabla,f); cola=cola.filter(function(o){ return !(o.tipo==='upsert' && claveDe(o.tabla,o.fila)===k && !o.enviando); });
+  }
+  cola.push(op); lsSet('cola:'+UID,cola); pintarSync();
+  clearTimeout(encolar._t); encolar._t=setTimeout(sincronizar,250);
+}
+var guardando=false, reintento=null;
+async function sincronizar(manual){
+  if(guardando || !UID) return; if(!cola.length){ pintarSync(); if(manual) descargar(true); return; }
+  guardando=true; clearTimeout(reintento);
+  try{
+    while(cola.length){
+      var op=cola[0], r; op.enviando=true;
+      if(op.tipo==='delete') r=await sb.from(op.tabla).delete().match(Object.assign({user_id:UID},op.clave));
+      else r=await sb.from(op.tabla).upsert(op.fila,{onConflict:(CLAVES[op.tabla]||['id']).join(',')});
+      if(r.error){
+        var st=r.status||0;
+        if(!st || st>=500 || st===401 || st===408 || st===429){ // sin señal o sesión vencida: reintento después
+          op.enviando=false; if(st===401) await sb.auth.refreshSession();
+          reintento=setTimeout(sincronizar, 15000); break;
+        }
+        console.error('No se guardó', op, r.error); toast('⚠️ No se pudo guardar un cambio: '+(r.error.message||st));
+      }
+      cola.shift(); lsSet('cola:'+UID,cola);
+    }
+  }catch(e){ console.warn(e); reintento=setTimeout(sincronizar, 15000); }
+  guardando=false; pintarSync();
+}
+function pintarSync(){
+  var el=$('sync'); if(!el) return; var n=cola.length;
+  el.className='sync'+(n?' on':'')+(n&&!navigator.onLine?' warn':'');
+  el.textContent=n?(navigator.onLine?'⏳ guardando '+n:'📴 '+n+' sin guardar'):'';
+}
+window.addEventListener('online',function(){ pintarSync(); sincronizar(); });
+window.addEventListener('offline',pintarSync);
+window.addEventListener('beforeunload',function(){ guardarLocal(true); });
+
+function aplicarLocal(DD,op){ // re-aplica lo pendiente sobre datos recién bajados
+  if(op.tabla==='config'){ if(op.tipo==='upsert') Object.assign(DD.config,op.fila); return; }
+  var arr=DD[op.tabla];
+  if(op.tipo==='delete'){ DD[op.tabla]=arr.filter(function(r){ return !Object.keys(op.clave).every(function(k){ return String(r[k])===String(op.clave[k]); }); }); return; }
+  var k=claveDe(op.tabla,op.fila), i=arr.findIndex(function(r){ return claveDe(op.tabla,Object.assign({user_id:UID},r))===k; });
+  if(i>=0) Object.assign(arr[i],op.fila); else arr.push(Object.assign({},op.fila));
+}
+async function bajarTabla(t){
+  var todo=[], de=0, paso=1000;
+  for(;;){
+    var r=await sb.from(t).select('*').range(de,de+paso-1);
+    if(r.error) throw r.error;
+    todo=todo.concat(r.data||[]); if(!r.data || r.data.length<paso) break; de+=paso;
+  }
+  return todo;
+}
+async function descargar(avisar){
+  carga(true);
+  try{
+    var DD={}, ts=CORE.TABLAS;
+    var res=await Promise.all(ts.map(bajarTabla));
+    ts.forEach(function(t,i){ DD[t]=t==='config'?(res[i][0]||{}):res[i]; });
+    if(!DD.config.user_id){ DD.config={user_id:UID}; cola.unshift({tipo:'upsert',tabla:'config',fila:{user_id:UID}}); }
+    cola.forEach(function(op){ aplicarLocal(DD,op); });
+    var antes=JSON.stringify(sinCalculos(D)), despues=JSON.stringify(sinCalculos(DD));
+    ultimaDescarga=Date.now();
+    if(antes!==despues){ usarDatos(DD); guardarLocal(true); if(!escribiendo()) ir(S.seccion,true); }
+    if(avisar) toast('✅ Al día');
+    sincronizar();
+  }catch(e){ console.warn(e); if(avisar||!D.alimentos.length) toast('📴 Sin conexión: uso lo guardado en el celular'); }
+  carga(false);
+}
+function sinCalculos(DD){ if(!DD) return null; var o={}; Object.keys(DD).forEach(function(t){ o[t]=Array.isArray(DD[t])?DD[t].map(function(r){ var x={}; Object.keys(r).forEach(function(k){ if(k.charAt(0)!=='_' && !(t==='recetas'&&/^(kcal|prot|carb|grasa)$/.test(k))) x[k]=r[k]; }); return x; }):DD[t]; }); return o; }
+function usarDatos(DD){
+  D=DD;
+  core=CORE.crearCore(D,{ escribir:encolar, urlApp:function(s,sub){ return location.pathname+'?s='+s+(sub?'&sub='+sub:''); } });
+}
+function guardarLocal(ya){
+  clearTimeout(guardarLocal._t);
+  var f=function(){ if(UID && D) lsSet('datos:'+UID, sinCalculos(D)); };
+  if(ya) f(); else guardarLocal._t=setTimeout(f,400);
+}
+function escribiendo(){ var a=document.activeElement; return $('sheetBg').classList.contains('on') || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)); }
+
+/** Llama al núcleo (todo local e instantáneo). Mantiene la forma de antes: devuelve una promesa. */
+function call(fn){
+  var args=[].slice.call(arguments,1);
+  try{ var r=core[fn].apply(null,args); guardarLocal(); return Promise.resolve(r); }
+  catch(e){ console.error(e); toast('⚠️ '+(e&&e.message||e)); return Promise.reject(e); }
+}
+function cargar(fn,args,pintar){ call.apply(null,[fn].concat(args)).then(pintar).catch(function(){}); }
+/** Pide algo a la IA (función del servidor; tu key de Gemini nunca está en el celular). */
+async function ia(cuerpo){
+  if(!navigator.onLine) throw new Error('La IA necesita internet. Mientras, buscalo en tu tabla 🔎');
+  carga(true);
+  try{
+    var r=await sb.functions.invoke('ia',{body:cuerpo});
+    if(r.error){ var m=r.error.message; try{ var j=await r.error.context.json(); m=j.error||m; }catch(x){} throw new Error(m); }
+    return r.data;
+  } finally { carga(false); }
+}
+
+/* ================= LOGIN (código por email) ================= */
+function pantallaLogin(msg){
+  $('tabs').style.display='none'; $('titulo').textContent=''; navFecha(false);
+  var email=lsGet('email','');
+  $('main').innerHTML='<div class="login"><img class="logo" src="icon-192.png" alt=""><h2 style="margin:4px 0">Mi Coach</h2><div class="sub">Entrá con tu email: te mando un código de 6 dígitos.</div>'+
+    (msg?'<div class="warnbox">'+esc(msg)+'</div>':'')+
+    '<div class="card" style="text-align:left"><label class="f">Email</label><input class="in" id="lEmail" type="email" autocomplete="email" inputmode="email" value="'+esc(email)+'" placeholder="tu@email.com">'+
+    '<div class="btns"><button class="btn pri full" id="lBtn" onclick="pedirCodigo()">Mandame el código</button></div><div id="lPaso2"></div></div>'+
+    '<div class="sub">Tus datos están en tu propia base: solo vos podés verlos.</div></div>';
+}
+async function pedirCodigo(){
+  var email=$('lEmail').value.trim().toLowerCase(); if(!/^\S+@\S+\.\S+$/.test(email)){ toast('Revisá el email'); return; }
+  lsSet('email',email); $('lBtn').disabled=true; carga(true);
+  var r=await sb.auth.signInWithOtp({ email:email, options:{ shouldCreateUser: !!CONF.PERMITIR_REGISTRO } });
+  carga(false); $('lBtn').disabled=false;
+  if(r.error){ toast('⚠️ '+(/signups? not allowed|not found|Signups/i.test(r.error.message)?'Ese email no tiene cuenta en esta app.':/rate|seconds/i.test(r.error.message)?'Esperá un minuto antes de pedir otro código.':r.error.message)); return; }
+  $('lBtn').textContent='Reenviar código';
+  $('lPaso2').innerHTML='<label class="f">Código que te llegó por email</label><input class="in code" id="lCodigo" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="······" oninput="if(this.value.replace(/\\D/g,\'\').length>=6) entrar()">'+
+    '<div class="btns"><button class="btn pri full" onclick="entrar()">Entrar</button></div><div class="sub" style="margin-top:6px">Si no lo ves, fijate en Spam o Promociones.</div>';
+  $('lCodigo').focus();
+}
+async function entrar(){
+  var token=$('lCodigo').value.replace(/\D/g,''); if(token.length<6) return;
+  if(entrar.yendo) return; entrar.yendo=true; carga(true);
+  var r=await sb.auth.verifyOtp({ email:lsGet('email',''), token:token, type:'email' });
+  carga(false); entrar.yendo=false;
+  if(r.error){ toast('⚠️ Código incorrecto o vencido'); return; }
+  iniciar(r.data.user);
+}
+async function salir(){
+  if(cola.length && !confirm('Hay '+cola.length+' cambio(s) sin guardar todavía. ¿Salir igual?')) return;
+  if(!confirm('¿Cerrar sesión en este celular?')) return;
+  lsDel('datos:'+UID); lsDel('cola:'+UID); await sb.auth.signOut(); location.href=location.pathname;
+}
+
+/* ---------- arranque ---------- */
+async function iniciar(user){
+  UID=user.id; $('tabs').style.display='';
+  cola=lsGet('cola:'+UID,[]); cola.forEach(function(o){ o.enviando=false; });
+  var guardado=lsGet('datos:'+UID,null);
+  usarDatos(guardado||CORE.datosVacios());
+  if(guardado) ir(S.seccion); else $('main').innerHTML='<div class="empty">Trayendo tus datos…</div>';
+  await descargar(false);
+  if(!guardado) ir(S.seccion);
+}
+(async function(){
+  if(!window.supabase || !CONF.SUPABASE_URL || /TU-PROYECTO/.test(CONF.SUPABASE_URL)){ $('main').innerHTML='<div class="card warnbox">Falta configurar <b>config.js</b> con la URL y la key de tu proyecto de Supabase.</div>'; return; }
+  sb=supabase.createClient(CONF.SUPABASE_URL, CONF.SUPABASE_ANON_KEY, { auth:{ persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storageKey:'mi-coach-sesion' } });
+  CORE=await import('./core.js?v=7');
+  try{ Object.keys(localStorage).forEach(function(k){ if(k==='conf'||k.indexOf('c:')===0) localStorage.removeItem(k); }); }catch(e){} // restos de la versión con Apps Script
+  var s=await sb.auth.getSession();
+  if(s.data && s.data.session) iniciar(s.data.session.user); else pantallaLogin();
+  sb.auth.onAuthStateChange(function(ev){ if(ev==='SIGNED_OUT' && UID){ UID=null; pantallaLogin('Se cerró la sesión. Entrá de nuevo.'); } });
+  document.addEventListener('visibilitychange',function(){ if(!document.hidden && UID){ if(Date.now()-ultimaDescarga>60000) descargar(false); else if(!escribiendo()) ir(S.seccion,true); } });
+  if('serviceWorker' in navigator){ try{ navigator.serviceWorker.register('sw.js'); }catch(e){} }
+})();
+
 /* ---------- navegación ---------- */
 var TITULOS = { hoy:'Hoy', registro:'Registro', entreno:'Entreno', semana:'Semana', mas:'Más' };
 document.querySelectorAll('nav.tabs button').forEach(function(b){ b.addEventListener('click',function(){ ir(b.dataset.s); }); });
-function ir(s){
+function ir(s,quieto){
+  if(!core) return;
   S.seccion=s;
   document.querySelectorAll('nav.tabs button').forEach(function(b){ b.classList.toggle('on', b.dataset.s===s); });
   $('titulo').textContent=TITULOS[s];
-  window.scrollTo(0,0);
+  if(!quieto) window.scrollTo(0,0);
+  if(!quieto) history.replaceState(null,'',location.pathname+'?s='+s+(s==='mas'?'&sub='+S.masTab:''));
   if(s==='hoy') cargarHoy(S.fecha);
   else if(s==='registro') cargarRegistro(S.fecha);
   else if(s==='entreno') cargarEntreno(S.fecha);
@@ -226,7 +380,7 @@ function moverFecha(n){ var f=addDias(S.fecha||hoyStr(),n); if(f>hoyStr()) retur
 /* ================= HOY ================= */
 function cargarHoy(f){ navFecha(true); cargar('apiHoy',[f&&f!==hoyStr()?f:null],pintarHoy); }
 function pintarHoy(d){
-  S.data.hoy=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true); guardarCache('apiHoy',[d.esHoy?null:d.fecha],d);
+  S.data.hoy=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true);
   var pk=Math.min(100,d.tot.kcal/d.obj.kcal*100), pp=Math.min(100,d.tot.prot/d.obj.prot*100), quedan=d.obj.kcal-d.tot.kcal;
   var h='<div class="card"><div class="row between"><div><div class="sub">Calorías</div><div class="big">'+n0(d.tot.kcal)+' <span class="sub">/ '+n0(d.obj.kcal)+'</span></div></div>'+
     '<div style="text-align:right"><div class="sub">'+(quedan>=0?'Quedan':'Te pasaste')+'</div><div class="big" style="color:'+(quedan>=0?'var(--acc)':'var(--warn)')+'">'+n0(Math.abs(quedan))+'</div></div></div>'+
@@ -240,7 +394,7 @@ function pintarHoy(d){
   if(d.esHoy && !d.dia.peso) h+='<div class="card row between"><span>⚖️ Todavía no anotaste el peso de hoy</span><button class="link" onclick="ir(\'registro\')">Anotar</button></div>';
   $('main').innerHTML=h;
 }
-function itemReg(d,x){ return '<div class="item"><span>'+esc(x.desc)+(x.origen==='estimado'?' <span class="pill">estimado</span>':'')+'</span><span class="sub" style="margin-left:auto">'+n0(x.kcal)+' kcal</span><button class="x" onclick="borrarReg('+x.row+')">✕</button></div>'; }
+function itemReg(d,x){ return '<div class="item"><span>'+esc(x.desc)+(x.origen==='estimado'?' <span class="pill">estimado</span>':'')+'</span><span class="sub" style="margin-left:auto">'+n0(x.kcal)+' kcal</span><button class="x" onclick="borrarReg(\''+jsq(x.row)+'\')">✕</button></div>'; }
 function tarjetaComida(d,c){
   var hecho=c.hechos.length>0, ahora=d.esHoy && c.comida===d.ahora && !hecho;
   var h='<div class="card" id="c-'+c.comida+'"><div class="meal-h"><span>'+EMO[c.comida]+'</span><b>'+c.comida+'</b>'+(hecho?'<span class="pill ok">✓ Anotado</span>':ahora?'<span class="pill warn">Ahora</span>':'')+'</div>';
@@ -258,7 +412,7 @@ function tarjetaComida(d,c){
   return h;
 }
 function comi(comida,id){ call('apiComi',S.fecha,comida,id,1).then(function(d){ pintarHoy(d); toast('✅ '+comida+' anotado'); }); }
-function borrarReg(row){ if(!confirm('¿Borrar este registro?')) return; call('apiBorrarRegistro',S.fecha,row).then(function(d){ pintarHoy(d); toast('Borrado'); }); }
+function borrarReg(id){ if(!confirm('¿Borrar este registro?')) return; call('apiBorrarRegistro',S.fecha,id).then(function(d){ pintarHoy(d); toast('Borrado'); }); }
 function htmlReceta(r){
   return '<div class="sub">'+n0(r.kcal)+' kcal · '+r.prot+' g prot · '+r.carb+' g carb · '+r.grasa+' g grasa'+(r.tiempo?' · ⏱️ '+r.tiempo+' min':'')+'</div>'+
     '<div class="sec-t">Ingredientes</div><ul class="ing">'+r.ing.map(function(i){return '<li>'+esc(i)+'</li>';}).join('')+'</ul>'+
@@ -281,7 +435,7 @@ function cambiar(comida,fecha){
     S._cambio={fecha:fecha,comida:comida,o:o}; abrirSheet(h);
   });
 }
-function hacerCambio(i){ var c=S._cambio, x=c.o.semana[i]; cerrarSheet(); call('apiIntercambiar',c.fecha,c.comida,x.fecha,x.comida).then(function(d){ despuesCambio(d,'🔁 Listo, '+x.rec.nombre+' pasa a hoy'); }); }
+function hacerCambio(i){ var c=S._cambio, x=c.o.semana[i]; cerrarSheet(); call('apiIntercambiar',c.fecha,c.comida,x.fecha,x.comida).then(function(d){ despuesCambio(d,'🔁 Listo, '+x.rec.nombre+' pasa a '+(c.fecha===hoyStr()?'hoy':'ese día')); }); }
 function hacerFuera(i){ var c=S._cambio, r=c.o.fuera[i]; cerrarSheet(); call('apiReemplazar',c.fecha,c.comida,r.id).then(function(d){ despuesCambio(d,'Cambiado por '+r.nombre); }); }
 function despuesCambio(d,msg){ toast(msg); if(S.seccion==='hoy') pintarHoy(d); else cargarSemana(S.semanaLunes); }
 /* --- anotar con IA / a mano --- */
@@ -289,12 +443,16 @@ function anotar(comida){
   S._anotar={comida:comida,items:[]};
   abrirSheet('<h2>'+EMO[comida]+' Anotar '+(comida==='Snack'?'extra':comida.toLowerCase())+'</h2><div class="sub">Escribilo como lo dirías. Si pesaste, poné los gramos; si no, lo estimo.</div>'+
     '<textarea class="in" id="txtComida" placeholder="Ej: 2 porciones de pizza de muzza y una coca zero"></textarea>'+
-    '<div class="btns"><button class="btn pri" onclick="interpretar()">Calcular</button><button class="btn" onclick="buscarAlimento()">🔎 Buscar en mi tabla</button></div><div id="prevItems"></div>');
+    '<div class="btns"><button class="btn pri" id="btnCalc" onclick="interpretar()">Calcular</button><button class="btn" onclick="buscarAlimento()">🔎 Buscar en mi tabla</button></div><div id="prevItems"></div>');
   setTimeout(function(){ var t=$('txtComida'); if(t) t.focus(); },100);
 }
 function interpretar(){
   var t=$('txtComida').value.trim(); if(!t) return;
-  call('apiInterpretarComida',t).then(function(items){ S._anotar.items=S._anotar.items.concat(items); pintarPrev(); if(!items.length) toast('No entendí cantidades, probá de otra forma'); $('txtComida').value=''; });
+  $('btnCalc').disabled=true; $('btnCalc').textContent='Calculando…';
+  ia({tipo:'comida',texto:t}).then(function(r){
+    var items=core.itemsDesdeIA(r.items); S._anotar.items=S._anotar.items.concat(items); pintarPrev();
+    if(!items.length) toast('No entendí cantidades, probá de otra forma'); else $('txtComida').value='';
+  }).catch(function(e){ toast('⚠️ '+e.message); }).then(function(){ var b=$('btnCalc'); if(b){ b.disabled=false; b.textContent='Calcular'; } });
 }
 function pintarPrev(){
   var it=S._anotar.items, tot=0, pr=0;
@@ -307,26 +465,26 @@ function pintarPrev(){
 }
 function guardarItems(){ var a=S._anotar; cerrarSheet(); call('apiGuardarItems',S.fecha,a.comida,a.items).then(function(d){ pintarHoy(d); toast('✅ Anotado'); }); }
 function buscarAlimento(){
-  var go=function(){ var h='<input class="in" id="qAlim" placeholder="Buscar: pollo, huevo, pizza…" oninput="filtrarAlim()" style="margin-top:10px"><div id="resAlim"></div>';
-    $('prevItems').insertAdjacentHTML('beforebegin','<div id="buscador">'+h+'</div>'); var b=document.querySelectorAll('#buscador'); if(b.length>1) b[0].remove(); $('qAlim').focus(); };
-  if(S.alimentos) go(); else call('apiAlimentos').then(function(a){ S.alimentos=a; go(); });
+  S.alimentos=core.apiAlimentos();
+  var h='<input class="in" id="qAlim" placeholder="Buscar: pollo, huevo, pizza…" oninput="filtrarAlim()" style="margin-top:10px"><div id="resAlim"></div>';
+  $('prevItems').insertAdjacentHTML('beforebegin','<div id="buscador">'+h+'</div>'); var b=document.querySelectorAll('#buscador'); if(b.length>1) b[0].remove(); $('qAlim').focus();
 }
 function plural(p,n){ if(n<=1.05) return p; return p.split(' ').map(function(w){ return /[aeiouáéó]$/i.test(w)?w+'s':/z$/i.test(w)?w.slice(0,-1)+'ces':w+'es'; }).join(' '); }
-function norm(s){ return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''); }
+function norm(s){ return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''); }
 function filtrarAlim(){
   var q=norm($('qAlim').value); if(q.length<2){ $('resAlim').innerHTML=''; return; }
   var r=S.alimentos.filter(function(a){ return norm(a.nombre).indexOf(q)>=0; }).slice(0,8);
-  $('resAlim').innerHTML=r.map(function(a){ return '<div class="opt" onclick="sumarAlim(\''+esc(a.nombre).replace(/'/g,"\\'")+'\')"><b>'+esc(a.nombre)+'</b> <span class="sub">'+n0(a.k100.k)+' kcal c/100 g</span></div>'; }).join('');
+  $('resAlim').innerHTML=r.map(function(a){ return '<div class="opt" onclick="sumarAlim(\''+jsq(a.id)+'\')"><b>'+esc(a.nombre)+'</b> <span class="sub">'+n0(a.k100.k)+' kcal c/100 g</span></div>'; }).join('');
 }
-function sumarAlim(nombre){
-  var a=S.alimentos.find(function(x){ return x.nombre===nombre; });
+function sumarAlim(id){
+  var a=S.alimentos.find(function(x){ return x.id===id; });
   S._anotar.items.push({nombre:a.nombre,tabla:true,gramos:a.gpp||100,k100:a.k100}); $('qAlim').value=''; $('resAlim').innerHTML=''; pintarPrev();
 }
 
 /* ================= REGISTRO ================= */
 function cargarRegistro(f){ navFecha(true); cargar('apiRegistro',[f&&f!==hoyStr()?f:null],pintarRegistro); }
 function pintarRegistro(d){
-  S.data.reg=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true); guardarCache('apiRegistro',[d.fecha===hoyStr()?null:d.fecha],d);
+  S.data.reg=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true);
   var v=d.dia, h='<div class="card"><div class="grid2">'+
     campo('peso','Peso (kg)',v.peso,'decimal','89,4')+campo('pasos','Pasos',v.pasos,'numeric','8000')+
     campo('cardio','Cinta (min)',v.cardio,'numeric','40')+campo('sueno','Sueño (h)',v.sueno,'decimal','7,5')+
@@ -341,9 +499,10 @@ function pintarRegistro(d){
   if(d.cintura.length) h+='<div class="card"><b>Cintura</b>'+d.cintura.slice().reverse().map(function(c){return '<div class="item"><span>'+c.fecha+'</span><span style="margin-left:auto">'+n1(c.cm)+' cm</span></div>';}).join('')+'</div>';
   $('main').innerHTML=h;
 }
-function campo(id,lab,val,mode,ph){ return '<div><label class="f">'+lab+'</label><input class="in" id="r_'+id+'" inputmode="'+mode+'" value="'+esc(val===''?'':String(val).replace('.',','))+'" placeholder="'+ph+'"></div>'; }
+function campo(id,lab,val,mode,ph){ return '<div><label class="f">'+lab+'</label><input class="in" id="r_'+id+'" inputmode="'+mode+'" value="'+esc(val===''||val==null?'':String(val).replace('.',','))+'" placeholder="'+ph+'"></div>'; }
 function guardarRegistro(){
   var d={}; ['peso','pasos','cardio','sueno','cintura'].forEach(function(k){ d[k]=$('r_'+k).value.trim().replace(',','.'); }); d.nota=$('r_nota').value;
+  document.activeElement.blur();
   call('apiGuardarRegistro',S.fecha,d).then(function(r){ pintarRegistro(r); toast('✅ Guardado'); });
 }
 function grafico(hist,obj){
@@ -353,8 +512,7 @@ function grafico(hist,obj){
   var W=320,H=130,P=10, X=function(i){return P+(i-i0)*(W-2*P)/span;}, Y=function(p){return H-P-(p-min)*(H-2*P)/(max-min);};
   var line=pts.map(function(x,j){return (j?'L':'M')+X(x.i).toFixed(1)+' '+Y(x.p).toFixed(1);}).join(' ');
   var dots=pts.map(function(x){return '<circle cx="'+X(x.i).toFixed(1)+'" cy="'+Y(x.p).toFixed(1)+'" r="2.6" fill="var(--acc)"/>';}).join('');
-  var last=pts[pts.length-1];
-  var first=pts[0];
+  var last=pts[pts.length-1], first=pts[0];
   return '<svg class="chart" viewBox="0 0 '+W+' '+H+'"><text x="'+(X(first.i)+2)+'" y="'+(Y(first.p)-8)+'" font-size="11" fill="var(--sub)">'+n1(first.p)+'</text>'+
     '<path d="'+line+'" fill="none" stroke="var(--acc)" stroke-width="2"/>'+dots+'<text x="'+(X(last.i)-4)+'" y="'+(Y(last.p)-7)+'" text-anchor="end" font-size="11" fill="var(--sub)">'+n1(last.p)+'</text></svg>';
 }
@@ -362,7 +520,7 @@ function grafico(hist,obj){
 /* ================= ENTRENO ================= */
 function cargarEntreno(f){ navFecha(true); cargar('apiEntreno',[f&&f!==hoyStr()?f:null,S.diaRutina||null],pintarEntreno); }
 function pintarEntreno(d){
-  S.data.ent=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true); guardarCache('apiEntreno',[d.fecha===hoyStr()?null:d.fecha,S.diaRutina||null],d);
+  S.data.ent=d; S.fecha=d.fecha; S.fechaTxt=d.fechaTxt; navFecha(true);
   var h='<div class="seg">'+d.dias.map(function(x){return '<button class="'+(x===d.dia?'on':'')+'" onclick="S.diaRutina=\''+x+'\';cargarEntreno(S.fecha)">'+x+'</button>';}).join('')+'</div>';
   if(!d.ejercicios.length){ $('main').innerHTML=h+'<div class="card"><b>😎 Día sin fuerza</b><div class="sub" style="margin-top:6px">🚶 '+esc(d.cardio)+'</div><div class="btns"><button class="btn" onclick="ir(\'registro\')">Anotar minutos de cinta</button></div></div>'; return; }
   h+='<div class="sub">🔥 Calentamiento: 5–8 min de caminata + 2 series livianas del primer ejercicio.</div>';
@@ -384,16 +542,18 @@ function guardarEntreno(){
     return {ejercicio:e.nombre,peso:$('p_'+i).value.replace(',','.'),reps:reps};
   }).filter(function(x){return x.reps.length;});
   if(!series.length){ toast('Completá al menos una serie'); return; }
+  document.activeElement.blur();
   call('apiGuardarEntreno',S.fecha,d.dia,series).then(function(r){ pintarEntreno(r); toast('💪 Entreno guardado'); });
 }
 
 /* ================= SEMANA ================= */
 function cargarSemana(lunes){ navFecha(false); cargar('apiSemana',[lunes||null],pintarSemana); }
 function pintarSemana(d){
-  S.data.sem=d; S.semanaLunes=d.lunes; if(d.esActual) guardarCache('apiSemana',[null],d);
+  S.data.sem=d; S.semanaLunes=d.lunes;
   var h='<div class="row between"><div class="nav"><button onclick="cargarSemana(addDias(S.semanaLunes,-7))">‹</button></div><b style="font-size:14px">'+esc(d.titulo)+'</b><div class="nav"><button onclick="cargarSemana(addDias(S.semanaLunes,7))">›</button></div></div>';
   h+='<div class="card"><b>🗓️ Armar la dieta</b><div class="sub" style="margin:4px 0 8px">Desde '+esc(d.rangoDieta)+'. Te genera el PDF con menú, recetas y lista de compras. Reemplaza el plan de esos días.</div>'+
-    '<div class="btns"><button class="btn pri" onclick="armar(\'completo\')">🛒 Completa</button><button class="btn" onclick="armar(\'stock\')">📦 Con lo que tengo'+(d.stockItems?'':' (stock vacío)')+'</button></div></div>';
+    '<div class="btns"><button class="btn pri" onclick="armar(\'completo\')">🛒 Completa</button><button class="btn" onclick="armar(\'stock\')">📦 Con lo que tengo'+(d.stockItems?'':' (stock vacío)')+'</button></div>'+
+    (d.esActual?'<div class="btns"><button class="link" onclick="pdfActual()">📄 PDF de lo que ya está armado</button></div>':'')+'</div>';
   d.dias.forEach(function(x){
     if(x.pasado && x.comidas.every(function(c){return c.valor==='—';})) return;
     h+='<div class="card day'+(x.hoy?' hoy':'')+'"><h3><span>'+esc(x.txt)+(x.hoy?' · hoy':'')+'</span><span class="sub">'+(x.kcal?n0(x.kcal)+' kcal':'')+'</span></h3>';
@@ -410,14 +570,21 @@ function tocarComida(fecha,comida,id,pasado){
     abrirSheet('<div class="sub">'+EMO[comida]+' '+comida+'</div><h2>'+esc(r.nombre)+'</h2>'+htmlReceta(r)+(pasado?'':'<div class="btns"><button class="btn full" onclick="cerrarSheet();cambiar(\''+comida+'\',\''+fecha+'\')">🔄 Cambiar esta comida</button></div>'));
   });
 }
+/** Abre el PDF: el diálogo de imprimir del celular permite "Guardar como PDF" o compartirlo. */
+function abrirPdf(html){
+  var f=$('pdfFrame'); if(f) f.remove();
+  f=document.createElement('iframe'); f.id='pdfFrame'; f.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+  f.onload=function(){ setTimeout(function(){ try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ descargarArchivo('dieta.html',html,'text/html'); } },150); };
+  f.srcdoc=html; document.body.appendChild(f);
+}
+function pdfActual(){ call('apiDietaActual').then(function(r){ abrirPdf(r.html); }); }
 function armar(modo){
   if(!confirm(modo==='stock'?'¿Armo la semana usando primero tu stock?':'¿Armo la semana completa con lista de compras?')) return;
-  toast('Armando tu semana…');
-  call('apiArmarDieta',modo,false).then(function(r){
-    pintarSemana(r.semana);
+  call('apiArmarDieta',modo).then(function(r){
+    S._pdf=r.html; pintarSemana(r.semana);
     var lista=function(t,arr){ return arr.length?'<div class="sec-t">'+t+'</div>'+arr.map(function(x){return '<div class="chk"><span class="t">'+esc(x.nombre)+'</span><span class="q">'+esc(x.cant)+'</span></div>';}).join(''):''; };
-    abrirSheet('<h2>'+(r.modo==='stock'?'📦 Semana con tu stock':'🛒 Semana completa')+'</h2><div class="sub">~'+n0(r.kcal)+' kcal y '+r.prot+' g de proteína por día</div>'+
-      (r.url?'<div class="btns"><a class="btn pri full" style="text-align:center;text-decoration:none" href="'+r.url+'" target="_blank">📄 Abrir el PDF</a></div>':'')+
+    abrirSheet('<h2>'+(r.modo==='stock'?'📦 Semana con tu stock':'🛒 Semana completa')+'</h2>'+(r.kcal?'<div class="sub">~'+n0(r.kcal)+' kcal y '+r.prot+' g de proteína por día (días con plan completo)</div>':'<div class="sub">Desde '+esc(r.semana.rangoDieta)+'.</div>')+
+      '<div class="btns"><button class="btn pri full" onclick="abrirPdf(S._pdf)">📄 Ver / guardar PDF</button></div>'+
       (r.freezer.length?'<div class="okbox">🧊 Al volver del super, al freezer:<br>'+r.freezer.map(esc).join('<br>')+'</div>':'')+
       (r.modo==='stock'?(r.compras.length?lista('Para completar',r.compras):'<div class="okbox">🎉 Con lo que tenés alcanza</div>')+lista('Te falta poco (seguro te alcanza)',r.justos)+lista('Opcionales',r.opcionales):
         '<div class="sub" style="margin-top:8px">La lista de compras está en el PDF y en Más → Compras.</div>')+
@@ -426,15 +593,13 @@ function armar(modo){
 }
 
 /* ================= MÁS ================= */
+var TABS_MAS=[['compras','🛒 Compras'],['stock','📦 Stock'],['gastos','💸 Gastos'],['resumen','📊 Resumen'],['recetas','👨‍🍳 Recetas'],['ajustes','⚙️ Ajustes']];
 function cargarMas(){
   navFecha(false);
-  var tabs=[['compras','🛒 Compras'],['stock','📦 Stock'],['gastos','💸 Gastos'],['resumen','📊 Resumen']];
-  $('main').innerHTML='<div class="seg">'+tabs.map(function(t){return '<button class="'+(S.masTab===t[0]?'on':'')+'" onclick="S.masTab=\''+t[0]+'\';cargarMas()">'+t[1]+'</button>';}).join('')+'</div><div id="mas"></div>';
-  var mas=function(fn,args,p){ var k=claveCache(fn,args), c=lsGet(k,null); if(c) p(c); call.apply(null,[fn].concat(args)).then(function(d){ lsSet(k,d); if(S.seccion==='mas' && JSON.stringify(d)!==JSON.stringify(c)) p(d); }).catch(function(){}); };
-  if(S.masTab==='compras') mas('apiLista',[S.listaTipo],pintarLista);
-  else if(S.masTab==='stock') mas('apiStock',[],pintarStock);
-  else if(S.masTab==='gastos') mas('apiGastosResumen',[],pintarGastos);
-  else mas('apiResumen',[],pintarResumen);
+  $('main').innerHTML='<div class="tabs3">'+TABS_MAS.map(function(t){return '<button class="'+(S.masTab===t[0]?'on':'')+'" onclick="S.masTab=\''+t[0]+'\';ir(\'mas\')">'+t[1]+'</button>';}).join('')+'</div><div id="mas"></div>';
+  var p={compras:function(){ cargar('apiLista',[S.listaTipo],pintarLista); }, stock:function(){ cargar('apiStock',[],pintarStock); }, gastos:function(){ cargar('apiGastosResumen',[],pintarGastos); },
+    resumen:function(){ cargar('apiResumen',[],pintarResumen); }, recetas:function(){ cargar('apiRecetas',[],pintarRecetas); }, ajustes:function(){ cargar('apiAjustes',[],pintarAjustes); }}[S.masTab];
+  (p||function(){ S.masTab='compras'; cargarMas(); })();
 }
 function pintarLista(d){
   S.data.lista=d;
@@ -444,7 +609,7 @@ function pintarLista(d){
   if(!d.secciones.length) h+='<div class="empty">No hay nada para comprar 🎉</div>';
   d.secciones.forEach(function(s){
     h+='<div class="card"><div class="sec-t" style="margin-top:0">'+esc(s.nombre)+'</div>'+s.items.map(function(i){ var k=i.nombre, on=!!marc[k];
-      return '<label class="chk'+(on?' tachado':'')+'"><input type="checkbox" '+(on?'checked':'')+' onchange="marcar(\''+key+'\',\''+esc(k).replace(/'/g,"\\'")+'\',this)"><span class="t">'+esc(i.nombre)+'</span><span class="q">'+esc(i.cant)+'</span></label>'; }).join('')+'</div>';
+      return '<label class="chk'+(on?' tachado':'')+'"><input type="checkbox" '+(on?'checked':'')+' onchange="marcar(\''+jsq(key)+'\',\''+jsq(k)+'\',this)"><span class="t">'+esc(i.nombre)+'</span><span class="q">'+esc(i.cant)+'</span></label>'; }).join('')+'</div>';
   });
   h+='<div class="card"><b>💸 ¿Cuánto gastaste?</b><div class="row" style="margin-top:8px"><input class="in" id="gMonto" inputmode="numeric" placeholder="$ 45.300"><button class="btn pri" onclick="gastoRapido()">Anotar</button></div>'+
     '<div class="sub" style="margin-top:6px">Este mes: $'+n0(d.gastos.total)+' de $'+n0(d.gastos.presupuesto)+'</div></div>';
@@ -457,7 +622,7 @@ function pintarStock(d){
   S.data.stock=d;
   var h='<div class="card"><b>✏️ Cargar lo que tenés</b><div class="sub">Escribilo como lo dirías y lo sumo a tu stock.</div>'+
     '<textarea class="in" id="txtStock" placeholder="Ej: 1 kg de pollo, 8 huevos, 3 latas de atún, 2 kg de papa"></textarea>'+
-    '<div class="btns"><button class="btn pri" onclick="interpretarStock()">Interpretar</button></div><div id="prevStock"></div></div>';
+    '<div class="btns"><button class="btn pri" id="btnStk" onclick="interpretarStock()">Interpretar</button></div><div id="prevStock"></div></div>';
   h+='<div class="card"><div class="row between"><b>Tu stock</b><span class="sub">'+(d.fecha?'cargado el '+esc(d.fecha):'')+'</span></div>'+
     '<input class="in" id="qStock" placeholder="Filtrar…" oninput="filtrarStock()" style="margin:8px 0">'+
     '<label class="sub row" style="margin-bottom:4px"><input type="checkbox" id="soloCon" onchange="filtrarStock()" checked style="accent-color:var(--acc)"> Solo lo que tengo</label><div id="listaStock"></div>'+
@@ -479,11 +644,12 @@ function guardarStock(){
 function vaciarStock(){ if(!confirm('¿Borrar todo el stock?')) return; call('apiVaciarStock').then(function(d){ pintarStock(d); toast('Stock vacío'); }); }
 function interpretarStock(){
   var t=$('txtStock').value.trim(); if(!t) return;
-  call('apiInterpretarStock',t).then(function(items){
-    S._stk=items;
+  $('btnStk').disabled=true;
+  ia({tipo:'stock',texto:t}).then(function(r){
+    var items=core.stockDesdeIA(r.items); S._stk=items;
     $('prevStock').innerHTML=items.length?'<div class="sec-t">Se suma esto</div>'+items.map(function(x,i){return '<div class="prev"><span class="t">'+esc(x.nombre)+'</span><input class="in" inputmode="numeric" value="'+x.gramos+'" onchange="S._stk['+i+'].gramos=Number(this.value)||0"><span class="sub">g</span></div>';}).join('')+
       '<div class="btns"><button class="btn pri full" onclick="sumarStock()">Sumar al stock</button></div>':'<div class="warnbox">No reconocí alimentos de tu tabla.</div>';
-  });
+  }).catch(function(e){ toast('⚠️ '+e.message); }).then(function(){ var b=$('btnStk'); if(b) b.disabled=false; });
 }
 function sumarStock(){ call('apiSumarStock',S._stk).then(function(d){ pintarStock(d); toast('📦 Sumado'); }); }
 function pintarGastos(g){
@@ -493,31 +659,115 @@ function pintarGastos(g){
   h+='<div class="card"><b>Anotar gasto</b><div class="grid2"><div><label class="f">Monto</label><input class="in" id="g2Monto" inputmode="numeric" placeholder="$"></div>'+
     '<div><label class="f">Categoría</label><select class="in" id="g2Cat"><option>Super semanal</option><option>Super mensual</option><option>Comida afuera</option><option>Suplementos</option><option>Otro</option></select></div></div>'+
     '<label class="f">Nota</label><input class="in" id="g2Nota" placeholder="Opcional"><div class="btns"><button class="btn pri full" onclick="anotarGasto()">Anotar</button></div></div>';
-  if(g.ultimos.length) h+='<div class="card"><b>Últimos</b>'+g.ultimos.map(function(u){return '<div class="item"><span>'+esc(u.fecha)+' · '+esc(u.cat)+(u.nota?' · '+esc(u.nota):'')+'</span><span style="margin-left:auto">$'+n0(u.monto)+'</span></div>';}).join('')+'</div>';
+  if(g.ultimos.length) h+='<div class="card"><b>Últimos</b>'+g.ultimos.map(function(u){return '<div class="item"><span>'+esc(u.fecha)+' · '+esc(u.cat)+(u.nota?' · '+esc(u.nota):'')+'</span><span style="margin-left:auto">$'+n0(u.monto)+'</span><button class="x" onclick="borrarGasto(\''+jsq(u.id)+'\')">✕</button></div>';}).join('')+'</div>';
   $('mas').innerHTML=h;
 }
 function anotarGasto(){ call('apiGasto',$('g2Monto').value,$('g2Cat').value,$('g2Nota').value).then(function(g){ pintarGastos(g); toast('💸 Anotado'); }); }
+function borrarGasto(id){ if(!confirm('¿Borrar este gasto?')) return; call('apiBorrarGasto',id).then(pintarGastos); }
 function pintarResumen(r){
   var h='<div class="card"><div class="sub">Banco semanal (lunes a ayer)</div><div class="big" style="color:'+(r.banco>=0?'var(--acc)':'var(--warn)')+'">'+(r.banco>0?'+':'')+n0(r.banco)+' kcal</div>'+
     '<div class="sub">Semana: '+n0(r.semana)+' / '+n0(r.objSemana)+' kcal · quedan ~'+n0(r.porDia)+' por día ('+r.diasRest+' días)</div>'+
     (r.sinReg?'<div class="warnbox">'+r.sinReg+' día(s) sin registros: los conté como día normal.</div>':'')+'</div>';
   h+='<div class="card"><b>🍕 Permitido del finde</b>'+(r.permitido.length?r.permitido.map(function(p){return '<div class="item"><span>'+esc(p.txt)+'</span><b style="margin-left:auto">'+n0(p.kcal)+' kcal</b></div>';}).join(''):'<div class="sub">'+(r.disponible>0?'No hay permitido en el plan, pero te sobran '+n0(r.disponible)+' kcal.':'Esta semana no hay margen.')+'</div>')+'</div>';
   h+='<div class="card"><b>Objetivos</b><div class="item"><span>Calorías por día</span><span style="margin-left:auto">'+n0(r.kcalDia)+'</span></div><div class="item"><span>Proteína por día</span><span style="margin-left:auto">'+r.protDia+' g</span></div>'+
-    '<label class="chk"><input type="checkbox" '+(r.whey?'checked':'')+' onchange="call(\'apiWhey\',this.checked).then(function(){toast(\'Listo: se aplica en la próxima semana que armes\')})"><span class="t">Tengo proteína en polvo (whey)</span></label></div>';
+    '<label class="chk"><input type="checkbox" '+(r.whey?'checked':'')+' onchange="call(\'apiWhey\',this.checked).then(function(){toast(\'Listo: se aplica en la próxima semana que armes\')})"><span class="t">Tengo proteína en polvo (whey)</span></label>'+
+    '<div class="btns"><button class="link" onclick="S.masTab=\'ajustes\';ir(\'mas\')">Cambiar objetivos →</button></div></div>';
   $('mas').innerHTML=h;
 }
 
-ir(SECCION);
-if(!EN_APPS_SCRIPT && lsGet('conf',null)){
-  // Precarga el resto de las pestañas en un solo viaje, así cambiar de menú es instantáneo
-  setTimeout(function(){ call('apiTodo').then(function(t){
-    guardarCache('apiHoy',[null],t.apiHoy); guardarCache('apiRegistro',[null],t.apiRegistro); guardarCache('apiEntreno',[null,null],t.apiEntreno);
-    guardarCache('apiSemana',[null],t.apiSemana); guardarCache('apiResumen',[],t.apiResumen); guardarCache('apiLista',['semanal'],t.apiLista);
-  }).catch(function(){}); }, 1500);
-  // Al volver a la app después de un rato, refresca lo que estás viendo
-  document.addEventListener('visibilitychange',function(){ if(!document.hidden && S.seccion!=='mas' && !$('sheetBg').classList.contains('on')) ir(S.seccion); });
+/* --- Recetas: activar, ver, reemplazar o pedir nuevas a la IA --- */
+function pintarRecetas(rs){
+  S.data.recetas=rs;
+  var h='<div class="sub" style="margin:4px 0 8px">Las desactivadas no entran en las semanas que se armen. Tocá una para verla o reemplazarla.</div>';
+  ['Desayuno','Almuerzo','Merienda','Cena'].forEach(function(c){
+    var del=rs.filter(function(r){ return r.comida===c; });
+    h+='<div class="card"><div class="row between"><b>'+EMO[c]+' '+c+'</b><button class="link" onclick="nuevaReceta(\''+c+'\')">✨ Nueva</button></div>'+
+      del.map(function(r){ return '<div class="rrow'+(r.activa?'':' off')+'"><div class="t" onclick="abrirReceta(\''+r.id+'\')"><b>'+(r.codigo?'<span class="sub">'+esc(r.codigo)+'</span> ':'')+esc(r.nombre)+'</b><div class="sub">'+n0(r.kcal)+' kcal · '+r.prot+' g prot'+(r.whey?' · whey':'')+(r.origen==='IA'?' · ✨':'')+'</div></div>'+
+        '<label class="sw"><input type="checkbox" '+(r.activa?'checked':'')+' onchange="activarReceta(\''+r.id+'\',this.checked)"><i></i></label></div>'; }).join('')+'</div>';
+  });
+  $('mas').innerHTML=h;
 }
-if(!EN_APPS_SCRIPT && 'serviceWorker' in navigator){ try{ navigator.serviceWorker.register('sw.js'); }catch(e){} }
+function activarReceta(id,on){ call('apiActivarReceta',id,on).then(function(rs){ S.data.recetas=rs; toast(on?'Activada: entra en las próximas semanas':'Desactivada: no la voy a poner más'); }); }
+function abrirReceta(id){
+  var r=core.apiReceta(id);
+  abrirSheet('<div class="sub">'+EMO[r.comida]+' '+r.comida+'</div><h2>'+esc(r.nombre)+'</h2>'+htmlReceta(r)+
+    '<div class="sec-t">¿No te gusta?</div><input class="in" id="pedidoIA" placeholder="Opcional: qué querés en su lugar (ej: algo con carne picada)">'+
+    '<div class="btns"><button class="btn pri full" onclick="nuevaReceta(\''+r.comida+'\',\''+r.id+'\')">✨ Reemplazarla por una nueva</button></div>');
+}
+function nuevaReceta(comida,reemplaza,pedido){
+  if(pedido===undefined){ var p=$('pedidoIA'); pedido=p?p.value.trim():''; }
+  S._nueva={comida:comida,reemplaza:reemplaza||null,pedido:pedido};
+  abrirSheet('<h2>✨ '+(reemplaza?'Reemplazo':'Receta nueva')+' para '+comida.toLowerCase()+'</h2>'+(reemplaza?'':'<input class="in" id="pedidoIA2" value="'+esc(pedido||'')+'" placeholder="Opcional: qué tenés ganas de comer" style="margin-top:8px">')+'<div id="propuesta"><div class="empty">Pensando una receta con tus alimentos…</div></div>');
+  pedirPropuesta();
+}
+function pedirPropuesta(extra){
+  var n=S._nueva, p2=$('pedidoIA2'); if(p2) n.pedido=p2.value.trim();
+  var texto=(n.pedido||'')+(extra?'. Algo distinto a "'+extra+'"':'')+(n.reemplaza?'. Reemplaza a "'+core.apiReceta(n.reemplaza).nombre+'" que no me gusta.':'');
+  $('propuesta').innerHTML='<div class="empty">Pensando una receta con tus alimentos…</div>';
+  ia({tipo:'receta',comida:n.comida,texto:texto}).then(function(r){
+    var x=core.recetaDesdeIA(n.comida,r); n.prop=x;
+    if(!x.borrador.ing.length){ $('propuesta').innerHTML='<div class="warnbox">No salió una receta válida. Probá de nuevo.</div><div class="btns"><button class="btn" onclick="pedirPropuesta()">🎲 Otra</button></div>'; return; }
+    $('propuesta').innerHTML='<div class="card"><b>'+esc(x.vista.nombre)+'</b>'+htmlReceta(x.vista)+(x.descartados.length?'<div class="sub" style="margin-top:6px">Saqué lo que no está en tu tabla: '+esc(x.descartados.join(', '))+'</div>':'')+'</div>'+
+      '<div class="btns"><button class="btn pri" onclick="guardarNueva()">💾 Guardar'+(n.reemplaza?' y reemplazar':'')+'</button><button class="btn" onclick="pedirPropuesta(\''+jsq(x.vista.nombre)+'\')">🎲 Otra</button></div>';
+  }).catch(function(e){ $('propuesta').innerHTML='<div class="warnbox">'+esc(e.message)+'</div><div class="btns"><button class="btn" onclick="pedirPropuesta()">Reintentar</button></div>'; });
+}
+function guardarNueva(){
+  var n=S._nueva;
+  call('apiGuardarReceta',n.prop.borrador,n.reemplaza).then(function(r){ cerrarSheet(); toast(n.reemplaza?'✅ Reemplazada: ya entra en lo que queda de la semana':'✅ Guardada: entra en las próximas semanas'); pintarRecetas(r.recetas); });
+}
+
+/* --- Ajustes: objetivos, Telegram, recordatorios, exportar, sesión --- */
+function pintarAjustes(a){
+  S.data.aj=a;
+  var num=function(id,lab,v,ph){ return '<div><label class="f">'+lab+'</label><input class="in" id="a_'+id+'" inputmode="decimal" value="'+esc(v)+'" placeholder="'+(ph||'')+'"></div>'; };
+  var h='<div class="card"><b>🎯 Objetivos</b><div class="grid2">'+num('kcal_dia','Calorías por día',a.kcal_dia)+num('prot_dia','Proteína (g)',a.prot_dia)+num('peso_objetivo','Peso objetivo',String(a.peso_objetivo).replace('.',','))+num('pasos_objetivo','Pasos por día',a.pasos_objetivo)+
+    num('kcal_familia','Comida familiar (kcal)',a.kcal_familia)+num('kcal_libre','Comida libre (kcal)',a.kcal_libre)+num('max_dia_permitido','Tope día permitido',a.max_dia_permitido)+num('presupuesto_mes','Presupuesto mes ($)',a.presupuesto_mes)+'</div>'+
+    '<label class="f">Semana A empieza el</label><input class="in" id="a_fecha_inicio" type="date" value="'+esc(a.fecha_inicio)+'">'+
+    '<label class="chk"><input type="checkbox" id="a_whey" '+(a.usar_whey?'checked':'')+'><span class="t">Tengo proteína en polvo (whey)</span></label>'+
+    '<label class="f">Gustos para las recetas nuevas</label><textarea class="in" id="a_gustos" placeholder="Ej: no me gusta la ricota…">'+esc(a.gustos)+'</textarea>'+
+    '<div class="btns"><button class="btn pri full" onclick="guardarAjustes()">Guardar</button></div></div>';
+  h+='<div class="card"><b>🤖 Telegram</b><div class="sub" style="margin:4px 0 8px">'+(a.telegram?'✅ Vinculado: te llegan los recordatorios con links a la app.':'El bot te manda los recordatorios con un acceso directo a cada sección.')+'</div>'+
+    '<div class="btns"><button class="btn'+(a.telegram?'':' pri')+'" onclick="vincularTelegram()">'+(a.telegram?'Volver a vincular':'📲 Vincular Telegram')+'</button>'+(a.telegram?'<button class="btn ghost" onclick="desvincular()">Desvincular</button>':'')+'</div></div>';
+  h+='<div class="card"><b>⏰ Recordatorios</b>'+a.recordatorios.map(function(r){ return '<div class="rrow'+(r.activo?'':' off')+'"><div class="t"><b>'+esc(r.desc)+'</b><div class="sub">'+esc(r.dias)+'</div></div>'+
+    '<input class="in hora" type="time" value="'+esc(r.hora)+'" onchange="cambiarRecordatorio(\''+r.id+'\',{hora:this.value})"><label class="sw"><input type="checkbox" '+(r.activo?'checked':'')+' onchange="cambiarRecordatorio(\''+r.id+'\',{activo:this.checked})"><i></i></label></div>'; }).join('')+'</div>';
+  h+='<div class="card"><b>💾 Tus datos</b><div class="sub" style="margin:4px 0 8px">Bajá una copia cuando quieras (abre en Excel o Sheets).</div><div class="row"><select class="in" id="a_tabla">'+
+    [['comidas','Comidas'],['diario','Peso y registros'],['entrenos','Entrenos'],['gastos','Gastos'],['alimentos','Alimentos'],['recetas','Recetas'],['ingredientes','Ingredientes'],['rutina','Rutina'],['semana','Menú por día']].map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('')+
+    '</select><button class="btn" onclick="exportarCSV()">CSV</button></div><div class="btns"><button class="link" onclick="exportarTodo()">Copia completa (JSON)</button></div></div>';
+  h+='<div class="card"><div class="row between"><span class="sub">'+esc(lsGet('email',''))+'</span><button class="btn ghost" onclick="salir()">Cerrar sesión</button></div>'+
+    '<div class="btns"><button class="link" onclick="sincronizar(true)">🔄 Actualizar ahora</button></div></div>';
+  $('mas').innerHTML=h;
+}
+function guardarAjustes(){
+  var a={}; ['kcal_dia','prot_dia','peso_objetivo','pasos_objetivo','kcal_familia','kcal_libre','max_dia_permitido','presupuesto_mes'].forEach(function(k){ a[k]=$('a_'+k).value.replace(/\./g,k==='peso_objetivo'?'.':'').replace(',','.'); });
+  a.fecha_inicio=$('a_fecha_inicio').value; a.usar_whey=$('a_whey').checked; a.gustos=$('a_gustos').value;
+  call('apiGuardarAjustes',a).then(function(r){ pintarAjustes(r); toast('✅ Guardado'); });
+}
+function cambiarRecordatorio(id,c){ call('apiRecordatorio',id,c).then(function(r){ S.data.aj=r; var el=document.activeElement; if(!(el&&el.type==='time')) pintarAjustes(r); }); }
+async function vincularTelegram(){
+  if(!CONF.BOT_USERNAME){ toast('Falta BOT_USERNAME en config.js'); return; }
+  var b=new Uint8Array(18); crypto.getRandomValues(b);
+  var codigo=btoa(String.fromCharCode.apply(null,b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  core.setConfig({ telegram_codigo: codigo }); guardarLocal(true);
+  await sincronizar();
+  if(cola.length){ toast('Necesito internet para vincular'); return; }
+  window.open('https://t.me/'+CONF.BOT_USERNAME+'?start='+codigo,'_blank');
+  toast('En Telegram tocá INICIAR. Después volvé acá.');
+  setTimeout(function(){ descargar(false); },15000);
+}
+function desvincular(){ if(!confirm('¿Dejar de recibir recordatorios por Telegram?')) return; core.setConfig({telegram_chat_id:null}); guardarLocal(); cargar('apiAjustes',[],pintarAjustes); }
+function descargarArchivo(nombre,contenido,tipo){
+  var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([contenido],{type:tipo})); a.download=nombre; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);
+}
+function exportarCSV(){
+  var t=$('a_tabla').value, filas=sinCalculos(D)[t]||[];
+  var nombres={}; if(t==='ingredientes'){ D.recetas.forEach(function(r){ nombres[r.id]=r.nombre; }); D.alimentos.forEach(function(a){ nombres[a.id]=a.nombre; }); }
+  var cols=COLS[t].filter(function(c){ return c!=='user_id'; });
+  var celda=function(v){ if(v==null) return ''; if(Array.isArray(v)) v=v.join('-'); v=String(v); return /[;"\n,]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+  var lineas=[cols.join(';')].concat(filas.map(function(f){ return cols.map(function(c){ return celda(nombres[f[c]]||f[c]); }).join(';'); }));
+  descargarArchivo('mi-coach-'+t+'-'+hoyStr()+'.csv','﻿'+lineas.join('\r\n'),'text/csv;charset=utf-8');
+}
+function exportarTodo(){ descargarArchivo('mi-coach-copia-'+hoyStr()+'.json',JSON.stringify(sinCalculos(D),null,1),'application/json'); }
 </script>
 </body>
 </html>

@@ -131,6 +131,23 @@ svg.chart{width:100%;height:140px;display:block}
 .sw i:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
 .sw input:checked+i{background:var(--acc)}.sw input:checked+i:before{transform:translateX(18px)}
 input.hora{width:84px;padding:7px 6px;text-align:center}
+.midia{display:flex;gap:10px;align-items:flex-start}
+.midia .ic{font-size:22px;line-height:1}
+.tl{margin:6px 0 0;padding:0;list-style:none}
+.tl li{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.tl li:first-child{border-top:0}
+.tl li .h{width:44px;flex:none;color:var(--sub);font-variant-numeric:tabular-nums}
+.tl li.pasado{opacity:.45}
+.tl li.ahora{background:var(--acc-2,rgba(31,122,90,.1));margin:0 -10px;padding:8px 10px;border-radius:10px;font-weight:600}
+.alt{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.alt .btn{font-size:13px;padding:7px 10px}
+.qgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.qgrid button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px;text-align:left;font-size:13px;cursor:pointer;color:var(--ink)}
+.qgrid button small{display:block;color:var(--sub)}
+.qty{display:flex;align-items:center;gap:6px}
+.qty button{width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--card);font-size:16px;cursor:pointer;color:var(--ink)}
+.rest{font-size:28px;font-weight:800}
+.sub-rec{margin-left:14px;border-left:2px solid var(--line);padding-left:8px}
 </style>
 </head>
 <body>
@@ -181,9 +198,9 @@ $('sheetBg').addEventListener('click',function(e){ if(e.target.id==='sheetBg') c
 // Las cuentas se hacen en el celular (instantáneo) y cada cambio se guarda en la base en segundo plano.
 var CLAVES = { config:['user_id'], semana:['user_id','fecha','comida'], diario:['user_id','fecha'], plantilla:['user_id','semana','dia','comida'] };
 var COLS = {
-  config:['user_id','kcal_dia','prot_dia','max_dia_permitido','ahorro_max_dia','kcal_familia','kcal_libre','fecha_inicio','peso_objetivo','pasos_objetivo','presupuesto_mes','margen_compras','usar_whey','dieta_modo','dieta_compra','stock_fecha','zona_horaria','telegram_chat_id','telegram_codigo','gustos'],
+  config:['user_id','kcal_dia','prot_dia','max_dia_permitido','ahorro_max_dia','kcal_familia','kcal_libre','fecha_inicio','peso_objetivo','pasos_objetivo','presupuesto_mes','margen_compras','usar_whey','dieta_modo','dieta_compra','stock_fecha','zona_horaria','telegram_chat_id','telegram_codigo','gustos','cardio_inicio'],
   alimentos:['id','user_id','nombre','categoria','kcal','prot','carb','grasa','frecuencia','unidad','g_por_unidad','fijo_mensual_g','stock_g','fuente','pieza','g_por_pieza','perecedero_dias'],
-  recetas:['id','user_id','codigo','nombre','comida','tiempo','pasos','prep','origen','activa'],
+  recetas:['id','user_id','codigo','nombre','comida','tiempo','pasos','prep','origen','activa','fresca_id'],
   ingredientes:['id','user_id','receta_id','alimento_id','gramos'],
   plantilla:['user_id','semana','dia','comida','especial','receta_id'],
   semana:['user_id','fecha','comida','receta_id','especial'],
@@ -192,7 +209,8 @@ var COLS = {
   diario:['user_id','fecha','peso','pasos','cintura','sueno','cardio_min','entreno','nota'],
   entrenos:['id','user_id','fecha','ejercicio','peso','reps','nota'],
   gastos:['id','user_id','fecha','monto','categoria','nota'],
-  recordatorios:['id','user_id','dias','hora','tipo','activo','descripcion','ultimo_envio']
+  recordatorios:['id','user_id','dias','hora','tipo','activo','descripcion','ultimo_envio'],
+  agenda:['id','user_id','tipo_dia','hora','texto']
 };
 function claveDe(tabla,fila){ return tabla+':'+(CLAVES[tabla]||['id']).map(function(k){ return fila[k]; }).join('|'); }
 function encolar(op){
@@ -344,7 +362,7 @@ async function iniciar(user){
 (async function(){
   if(!window.supabase || !CONF.SUPABASE_URL || /TU-PROYECTO/.test(CONF.SUPABASE_URL)){ $('main').innerHTML='<div class="card warnbox">Falta configurar <b>config.js</b> con la URL y la key de tu proyecto de Supabase.</div>'; return; }
   sb=supabase.createClient(CONF.SUPABASE_URL, CONF.SUPABASE_ANON_KEY, { auth:{ persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storageKey:'mi-coach-sesion' } });
-  CORE=await import('./core.js?v=7');
+  CORE=await import('./core.js?v=8');
   try{ Object.keys(localStorage).forEach(function(k){ if(k==='conf'||k.indexOf('c:')===0) localStorage.removeItem(k); }); }catch(e){} // restos de la versión con Apps Script
   var s=await sb.auth.getSession();
   if(s.data && s.data.session) iniciar(s.data.session.user); else pantallaLogin();
@@ -387,6 +405,7 @@ function pintarHoy(d){
     '<div class="bar'+(quedan<0?' over':'')+'"><i style="width:'+pk+'%"></i></div>'+
     '<div class="row between" style="margin-top:8px"><span class="sub">Proteína '+n0(d.tot.prot)+' / '+d.obj.prot+' g</span><span class="pill '+(d.banco>=0?'ok':'warn')+'">Banco semanal '+(d.banco>0?'+':'')+n0(d.banco)+'</span></div>'+
     '<div class="bar"><i style="width:'+pp+'%"></i></div></div>';
+  if(d.esHoy) h+=tarjetaMiDia();
   d.comidas.forEach(function(c){ h+=tarjetaComida(d,c); });
   h+='<div class="card"><div class="meal-h"><span>🍎</span><b>Extras</b></div>';
   d.extras.forEach(function(x){ h+=itemReg(d,x); });
@@ -400,16 +419,76 @@ function tarjetaComida(d,c){
   var h='<div class="card" id="c-'+c.comida+'"><div class="meal-h"><span>'+EMO[c.comida]+'</span><b>'+c.comida+'</b>'+(hecho?'<span class="pill ok">✓ Anotado</span>':ahora?'<span class="pill warn">Ahora</span>':'')+'</div>';
   if(hecho){ c.hechos.forEach(function(x){ h+=itemReg(d,x); }); h+='<div class="btns"><button class="link" onclick="anotar(\''+c.comida+'\')">+ Agregar algo más</button></div></div>'; return h; }
   if(c.especial){
-    var t={FAMILIA:'👨‍👩‍👦 Comida familiar',LIBRE:'🆓 Comida libre',PERMITIDO:'🍕 Permitido'}[c.especial];
-    var tip={FAMILIA:'Serví primero proteína y ensalada, carbohidratos al final. Contame qué comiste.',LIBRE:'Elegí vos: apuntá a ~600 kcal y 40 g de proteína.',PERMITIDO:'Disfrutalo sin culpa, ya está contemplado.'}[c.especial];
+    var afuera=c.especial==='LIBRE'&&c.comida==='Desayuno';
+    var t=afuera?'☕ Desayuno afuera':{FAMILIA:'👨‍👩‍👦 Comida familiar',LIBRE:'🆓 Comida libre',PERMITIDO:'🍕 Permitido'}[c.especial];
+    var tip=afuera?'Café con leche + tostado de jamón y queso, o 2 medialunas como mucho. Después anotalo con texto libre.':{FAMILIA:'Serví primero proteína y ensalada, carbohidratos al final. Contame qué comiste.',LIBRE:'Elegí vos: apuntá a ~600 kcal y 40 g de proteína.',PERMITIDO:'Disfrutalo sin culpa, ya está contemplado. Usá la calculadora para ver qué te entra.'}[c.especial];
     h+='<div class="rec">'+t+'</div>'+(c.disponible!=null?'<div class="sub">Tenés ~'+n0(c.disponible)+' kcal para esta comida</div>':'')+'<div class="esp" style="margin-top:4px">'+tip+'</div>'+
-      '<div class="btns"><button class="btn pri" onclick="anotar(\''+c.comida+'\')">✏️ Anotar lo que comí</button>'+(c.especial!=='PERMITIDO'?'<button class="btn" onclick="cambiar(\''+c.comida+'\')">🔄 Prefiero una receta</button>':'')+'</div></div>';
+      '<div class="btns"><button class="btn pri" onclick="anotar(\''+c.comida+'\')">✏️ Anotar lo que comí</button>'+(c.especial==='PERMITIDO'?'<button class="btn" onclick="abrirCalculadora(\''+d.fecha+'\',\''+c.comida+'\')">🧮 ¿Qué me entra?</button>':'<button class="btn" onclick="cambiar(\''+c.comida+'\')">🔄 Prefiero una receta</button>')+'</div>'+
+      (c.moverA?'<div class="btns"><button class="link" onclick="moverPermitido(\''+c.moverA+'\')">↩️ Lo usé en '+laC(c.moverA)+': acá va una receta</button></div>':'')+'</div>';
     return h;
   }
   if(!c.rec){ return h+'<div class="esp">Nada planificado.</div><div class="btns"><button class="btn" onclick="anotar(\''+c.comida+'\')">✏️ Anotar</button><button class="btn" onclick="cambiar(\''+c.comida+'\')">Elegir receta</button></div></div>'; }
   h+='<div class="rec">'+esc(c.rec.nombre)+'</div><div class="sub">'+n0(c.rec.kcal)+' kcal · '+c.rec.prot+' g prot'+(c.rec.tiempo?' · '+c.rec.tiempo+' min':'')+' · <button class="link" onclick="verReceta(\''+c.rec.id+'\',\''+c.comida+'\')">Ver receta</button></div>'+
-    '<div class="acc3"><button class="btn pri" onclick="comi(\''+c.comida+'\',\''+c.rec.id+'\')">✅ La comí</button><button class="btn" onclick="cambiar(\''+c.comida+'\')">🔄 Cambiar</button><button class="btn" onclick="anotar(\''+c.comida+'\')">✏️ Otra cosa</button></div></div>';
+    '<div class="acc3"><button class="btn pri" onclick="comi(\''+c.comida+'\',\''+c.rec.id+'\')">✅ La comí</button><button class="btn" onclick="cambiar(\''+c.comida+'\')">🔄 Cambiar</button><button class="btn" onclick="anotar(\''+c.comida+'\')">✏️ Otra cosa</button></div>'+
+    ((c.rec.fresca||c.moverDesde)?'<div class="alt">'+(c.rec.fresca?'<button class="btn ghost" onclick="versionAlterna(\''+c.comida+'\',\''+c.rec.fresca.id+'\')">'+(c.rec.fresca.tipo==='fresca'?'🥗 Versión fresca':'🔥 Versión original')+'</button>':'')+
+      (c.moverDesde?'<button class="btn ghost" onclick="moverPermitido(\''+c.comida+'\')">🍕 Usar el permitido acá</button>':'')+'</div>':'')+'</div>';
   return h;
+}
+function laC(c){ return (c==='Merienda'||c==='Cena'?'la ':'el ')+c.toLowerCase(); }
+function versionAlterna(comida,id){ call('apiReemplazar',S.fecha,comida,id).then(function(d){ pintarHoy(d); var r=d.comidas.find(function(x){return x.comida===comida;}); toast('Listo: '+(r&&r.rec?r.rec.nombre:'cambiada')); }); }
+function moverPermitido(comida){ call('apiMoverPermitido',S.fecha,comida).then(function(d){ pintarHoy(d); toast('🍕 Permitido en '+laC(comida)+'. La otra comida queda con receta normal.'); }); }
+/* --- Mi día --- */
+function tarjetaMiDia(){
+  var m; try{ m=core.apiMiDia(null); }catch(e){ return ''; }
+  if(!m.items.length) return '';
+  var a=m.ahora, s=m.sigue;
+  return '<div class="card midia" onclick="verMiDia()" style="cursor:pointer"><span class="ic">🕒</span><div style="flex:1;min-width:0">'+
+    (a?'<div class="sub">Ahora · desde las '+esc(a.hora)+'</div><b>'+esc(a.texto)+'</b>':'<div class="sub">Todavía no arrancó el día</div>')+
+    (s?'<div class="sub" style="margin-top:4px">Sigue a las '+esc(s.hora)+': '+esc(s.texto)+'</div>':'')+'</div><span class="sub">›</span></div>';
+}
+function verMiDia(){
+  var m=core.apiMiDia(null);
+  abrirSheet('<h2>🕒 Mi día</h2><div class="sub">'+esc(m.tipoTxt)+' · lo cambiás en Más → Ajustes</div><ul class="tl">'+
+    m.items.map(function(i){ return '<li class="'+i.estado+'"><span class="h">'+esc(i.hora)+'</span><span>'+esc(i.texto)+'</span></li>'; }).join('')+'</ul>');
+}
+/* --- Calculadora del permitido --- */
+function abrirCalculadora(fecha,comida){
+  var d=core.apiCalculadora(), i=0;
+  d.slots.forEach(function(s,k){ if(s.fecha===fecha&&s.comida===comida) i=k; });
+  S._calc={d:d, slot:d.slots.length?i:-1, items:[]};
+  abrirSheet('<h2>🧮 ¿Qué me entra?</h2><div id="calc"></div>');
+  pintarCalc();
+}
+function limiteCalc(){ var c=S._calc; return c.slot>=0?c.d.slots[c.slot].kcal:c.d.disponible; }
+function totalCalc(){ return S._calc.items.reduce(function(a,x){ return a+x.k100.k*x.gramos*x.n/100; },0); }
+function pintarCalc(){
+  var c=S._calc, d=c.d, lim=limiteCalc(), tot=totalCalc(), resto=lim-tot;
+  var h='';
+  if(d.slots.length>1) h+='<div class="seg">'+d.slots.map(function(s,k){ return '<button class="'+(k===c.slot?'on':'')+'" onclick="S._calc.slot='+k+';pintarCalc()">'+esc(s.txt)+'</button>'; }).join('')+'</div>';
+  h+='<div class="card"><div class="sub">'+(c.slot>=0?'Tu permitido · '+esc(d.slots[c.slot].txt)+': '+n0(lim)+' kcal':'Margen que te queda en la semana: '+n0(lim)+' kcal')+'</div>'+
+    '<div class="rest" style="color:'+(resto>=0?'var(--acc)':'var(--warn)')+'">'+(resto>=0?'Te quedan '+n0(resto):'Te pasás '+n0(-resto))+' kcal</div>'+
+    '<div class="bar'+(resto<0?' over':'')+'"><i style="width:'+Math.min(100,lim>0?tot/lim*100:100)+'%"></i></div>'+
+    (c.slot>=0&&d.slots[c.slot].topeado?'<div class="sub" style="margin-top:4px">Está topeado para que ese día no pases de '+n0(d.tope)+' kcal.</div>':'')+
+    (d.slots.length>1?'<div class="sub" style="margin-top:4px">Si en uno comés menos, lo que sobra pasa al otro.</div>':'')+'</div>';
+  if(c.items.length){ h+='<div class="card">'+c.items.map(function(x,k){ return '<div class="item"><span>'+esc(x.emoji||'')+' '+esc(x.nombre)+'<br><span class="sub">'+n0(x.k100.k*x.gramos*x.n/100)+' kcal</span></span><span class="qty" style="margin-left:auto"><button onclick="cantCalc('+k+',-1)">−</button><b>'+x.n+'</b><button onclick="cantCalc('+k+',1)">+</button></span></div>'; }).join('')+
+    '<div class="row between" style="margin-top:6px"><b>Total</b><b>'+n0(tot)+' kcal</b></div>'+
+    (c.slot>=0&&d.slots[c.slot].hoy?'<div class="btns"><button class="btn pri full" onclick="anotarCalc()">✅ Lo comí: anotarlo en '+laC(d.slots[c.slot].comida)+'</button></div>':'')+'</div>'; }
+  h+='<div class="sec-t">Sumá lo que pensás comer</div><div class="qgrid">'+d.rapidos.map(function(r,k){ return '<button onclick="sumarCalc('+k+')">'+r.emoji+' '+esc(r.nombre)+'<small>'+n0(r.kcal)+' kcal</small></button>'; }).join('')+'</div>'+
+    '<textarea class="in" id="txtCalc" placeholder="O escribilo: 2 empanadas, una hamburguesa doble con papas y un helado"></textarea>'+
+    '<div class="btns"><button class="btn" id="btnCalcIA" onclick="calcIA()">Calcular con IA</button></div>';
+  $('calc').innerHTML=h;
+}
+function sumarCalc(k){ var r=S._calc.d.rapidos[k], ex=S._calc.items.find(function(x){ return x.nombre===r.nombre; }); if(ex) ex.n++; else S._calc.items.push({emoji:r.emoji,nombre:r.nombre,gramos:r.gramos,k100:r.k100,tabla:true,n:1}); pintarCalc(); }
+function cantCalc(k,d){ var x=S._calc.items[k]; x.n+=d; if(x.n<=0) S._calc.items.splice(k,1); pintarCalc(); }
+function calcIA(){
+  var t=$('txtCalc').value.trim(); if(!t) return; $('btnCalcIA').disabled=true;
+  ia({tipo:'comida',texto:t}).then(function(r){ core.itemsDesdeIA(r.items).forEach(function(x){ S._calc.items.push({emoji:'🍽️',nombre:x.nombre,gramos:x.gramos,k100:x.k100,tabla:x.tabla,n:1}); }); pintarCalc(); })
+    .catch(function(e){ toast('⚠️ '+e.message); var b=$('btnCalcIA'); if(b) b.disabled=false; });
+}
+function anotarCalc(){
+  var c=S._calc, s=c.d.slots[c.slot];
+  var items=c.items.map(function(x){ return {nombre:(x.n>1?x.n+' × ':'')+x.nombre,gramos:x.gramos*x.n,k100:x.k100,tabla:x.tabla}; });
+  cerrarSheet(); call('apiGuardarItems',s.fecha,s.comida,items).then(function(d){ if(S.seccion==='hoy') pintarHoy(d); toast('✅ Anotado en '+laC(s.comida)); });
 }
 function comi(comida,id){ call('apiComi',S.fecha,comida,id,1).then(function(d){ pintarHoy(d); toast('✅ '+comida+' anotado'); }); }
 function borrarReg(id){ if(!confirm('¿Borrar este registro?')) return; call('apiBorrarRegistro',S.fecha,id).then(function(d){ pintarHoy(d); toast('Borrado'); }); }
@@ -668,9 +747,9 @@ function pintarResumen(r){
   var h='<div class="card"><div class="sub">Banco semanal (lunes a ayer)</div><div class="big" style="color:'+(r.banco>=0?'var(--acc)':'var(--warn)')+'">'+(r.banco>0?'+':'')+n0(r.banco)+' kcal</div>'+
     '<div class="sub">Semana: '+n0(r.semana)+' / '+n0(r.objSemana)+' kcal · quedan ~'+n0(r.porDia)+' por día ('+r.diasRest+' días)</div>'+
     (r.sinReg?'<div class="warnbox">'+r.sinReg+' día(s) sin registros: los conté como día normal.</div>':'')+'</div>';
-  h+='<div class="card"><b>🍕 Permitido del finde</b>'+(r.permitido.length?r.permitido.map(function(p){return '<div class="item"><span>'+esc(p.txt)+'</span><b style="margin-left:auto">'+n0(p.kcal)+' kcal</b></div>';}).join(''):'<div class="sub">'+(r.disponible>0?'No hay permitido en el plan, pero te sobran '+n0(r.disponible)+' kcal.':'Esta semana no hay margen.')+'</div>')+'</div>';
+  h+='<div class="card"><div class="row between"><b>🍕 Permitido del finde</b><button class="btn" onclick="abrirCalculadora()">🧮 Calculadora</button></div>'+(r.permitido.length?r.permitido.map(function(p){return '<div class="item"><span>'+esc(p.txt)+'</span><b style="margin-left:auto">'+n0(p.kcal)+' kcal</b></div>';}).join(''):'<div class="sub">'+(r.disponible>0?'No hay permitido en el plan, pero te sobran '+n0(r.disponible)+' kcal.':'Esta semana no hay margen.')+'</div>')+'</div>';
   h+='<div class="card"><b>Objetivos</b><div class="item"><span>Calorías por día</span><span style="margin-left:auto">'+n0(r.kcalDia)+'</span></div><div class="item"><span>Proteína por día</span><span style="margin-left:auto">'+r.protDia+' g</span></div>'+
-    '<label class="chk"><input type="checkbox" '+(r.whey?'checked':'')+' onchange="call(\'apiWhey\',this.checked).then(function(){toast(\'Listo: se aplica en la próxima semana que armes\')})"><span class="t">Tengo proteína en polvo (whey)</span></label>'+
+
     '<div class="btns"><button class="link" onclick="S.masTab=\'ajustes\';ir(\'mas\')">Cambiar objetivos →</button></div></div>';
   $('mas').innerHTML=h;
 }
@@ -678,15 +757,17 @@ function pintarResumen(r){
 /* --- Recetas: activar, ver, reemplazar o pedir nuevas a la IA --- */
 function pintarRecetas(rs){
   S.data.recetas=rs;
-  var h='<div class="sub" style="margin:4px 0 8px">Las desactivadas no entran en las semanas que se armen. Tocá una para verla o reemplazarla.</div>';
+  var h='<div class="sub" style="margin:4px 0 8px">Las desactivadas no entran en las semanas que se armen. Las 🥗 son versiones frescas: aparecen como opción en Hoy cuando toca la original.</div>';
   ['Desayuno','Almuerzo','Merienda','Cena'].forEach(function(c){
     var del=rs.filter(function(r){ return r.comida===c; });
     h+='<div class="card"><div class="row between"><b>'+EMO[c]+' '+c+'</b><button class="link" onclick="nuevaReceta(\''+c+'\')">✨ Nueva</button></div>'+
-      del.map(function(r){ return '<div class="rrow'+(r.activa?'':' off')+'"><div class="t" onclick="abrirReceta(\''+r.id+'\')"><b>'+(r.codigo?'<span class="sub">'+esc(r.codigo)+'</span> ':'')+esc(r.nombre)+'</b><div class="sub">'+n0(r.kcal)+' kcal · '+r.prot+' g prot'+(r.whey?' · whey':'')+(r.origen==='IA'?' · ✨':'')+'</div></div>'+
-        '<label class="sw"><input type="checkbox" '+(r.activa?'checked':'')+' onchange="activarReceta(\''+r.id+'\',this.checked)"><i></i></label></div>'; }).join('')+'</div>';
+      del.filter(function(r){ return r.origen!=='Fresca'; }).map(function(r){ var f=r.fresca&&r.fresca.tipo==='fresca'?rs.find(function(x){return x.id===r.fresca.id;}):null; return filaReceta(r)+(f?'<div class="sub-rec">'+filaReceta(f,true)+'</div>':''); }).join('')+
+      del.filter(function(r){ return r.origen==='Fresca' && !rs.some(function(p){ return p.fresca&&p.fresca.id===r.id; }); }).map(function(r){ return filaReceta(r,true); }).join('')+'</div>';
   });
   $('mas').innerHTML=h;
 }
+function filaReceta(r,fresca){ return '<div class="rrow'+(r.activa?'':' off')+'"><div class="t" onclick="abrirReceta(\''+r.id+'\')"><b>'+(fresca?'🥗 ':'')+(r.codigo?'<span class="sub">'+esc(r.codigo)+'</span> ':'')+esc(r.nombre)+'</b><div class="sub">'+n0(r.kcal)+' kcal · '+r.prot+' g prot'+(r.whey?' · whey':'')+(r.origen==='IA'?' · ✨':'')+'</div></div>'+
+        '<label class="sw"><input type="checkbox" '+(r.activa?'checked':'')+' onchange="activarReceta(\''+r.id+'\',this.checked)"><i></i></label></div>'; }
 function activarReceta(id,on){ call('apiActivarReceta',id,on).then(function(rs){ S.data.recetas=rs; toast(on?'Activada: entra en las próximas semanas':'Desactivada: no la voy a poner más'); }); }
 function abrirReceta(id){
   var r=core.apiReceta(id);
@@ -716,45 +797,39 @@ function guardarNueva(){
   call('apiGuardarReceta',n.prop.borrador,n.reemplaza).then(function(r){ cerrarSheet(); toast(n.reemplaza?'✅ Reemplazada: ya entra en lo que queda de la semana':'✅ Guardada: entra en las próximas semanas'); pintarRecetas(r.recetas); });
 }
 
-/* --- Ajustes: objetivos, Telegram, recordatorios, exportar, sesión --- */
+/* --- Ajustes: objetivos, Mi día, exportar, sesión --- */
 function pintarAjustes(a){
   S.data.aj=a;
   var num=function(id,lab,v,ph){ return '<div><label class="f">'+lab+'</label><input class="in" id="a_'+id+'" inputmode="decimal" value="'+esc(v)+'" placeholder="'+(ph||'')+'"></div>'; };
   var h='<div class="card"><b>🎯 Objetivos</b><div class="grid2">'+num('kcal_dia','Calorías por día',a.kcal_dia)+num('prot_dia','Proteína (g)',a.prot_dia)+num('peso_objetivo','Peso objetivo',String(a.peso_objetivo).replace('.',','))+num('pasos_objetivo','Pasos por día',a.pasos_objetivo)+
-    num('kcal_familia','Comida familiar (kcal)',a.kcal_familia)+num('kcal_libre','Comida libre (kcal)',a.kcal_libre)+num('max_dia_permitido','Tope día permitido',a.max_dia_permitido)+num('presupuesto_mes','Presupuesto mes ($)',a.presupuesto_mes)+'</div>'+
+    num('kcal_libre','Comida libre (kcal)',a.kcal_libre)+num('max_dia_permitido','Tope día permitido',a.max_dia_permitido)+num('presupuesto_mes','Presupuesto mes ($)',a.presupuesto_mes)+'</div>'+
     '<label class="f">Semana A empieza el</label><input class="in" id="a_fecha_inicio" type="date" value="'+esc(a.fecha_inicio)+'">'+
-    '<label class="chk"><input type="checkbox" id="a_whey" '+(a.usar_whey?'checked':'')+'><span class="t">Tengo proteína en polvo (whey)</span></label>'+
+
     '<label class="f">Gustos para las recetas nuevas</label><textarea class="in" id="a_gustos" placeholder="Ej: no me gusta la ricota…">'+esc(a.gustos)+'</textarea>'+
     '<div class="btns"><button class="btn pri full" onclick="guardarAjustes()">Guardar</button></div></div>';
-  h+='<div class="card"><b>🤖 Telegram</b><div class="sub" style="margin:4px 0 8px">'+(a.telegram?'✅ Vinculado: te llegan los recordatorios con links a la app.':'El bot te manda los recordatorios con un acceso directo a cada sección.')+'</div>'+
-    '<div class="btns"><button class="btn'+(a.telegram?'':' pri')+'" onclick="vincularTelegram()">'+(a.telegram?'Volver a vincular':'📲 Vincular Telegram')+'</button>'+(a.telegram?'<button class="btn ghost" onclick="desvincular()">Desvincular</button>':'')+'</div></div>';
-  h+='<div class="card"><b>⏰ Recordatorios</b>'+a.recordatorios.map(function(r){ return '<div class="rrow'+(r.activo?'':' off')+'"><div class="t"><b>'+esc(r.desc)+'</b><div class="sub">'+esc(r.dias)+'</div></div>'+
-    '<input class="in hora" type="time" value="'+esc(r.hora)+'" onchange="cambiarRecordatorio(\''+r.id+'\',{hora:this.value})"><label class="sw"><input type="checkbox" '+(r.activo?'checked':'')+' onchange="cambiarRecordatorio(\''+r.id+'\',{activo:this.checked})"><i></i></label></div>'; }).join('')+'</div>';
+  h+='<div class="card"><b>🕒 Mi día</b><div class="sub" style="margin:4px 0 6px">Tu rutina diaria. En el texto podés usar {desayuno}, {almuerzo}, {merienda}, {cena}, {entreno}, {cinta_manana}, {cinta_tarde} y {cinta}: se completan solos con lo de ese día.</div><div id="agenda"></div></div>';
   h+='<div class="card"><b>💾 Tus datos</b><div class="sub" style="margin:4px 0 8px">Bajá una copia cuando quieras (abre en Excel o Sheets).</div><div class="row"><select class="in" id="a_tabla">'+
-    [['comidas','Comidas'],['diario','Peso y registros'],['entrenos','Entrenos'],['gastos','Gastos'],['alimentos','Alimentos'],['recetas','Recetas'],['ingredientes','Ingredientes'],['rutina','Rutina'],['semana','Menú por día']].map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('')+
+    [['comidas','Comidas'],['agenda','Mi día'],['diario','Peso y registros'],['entrenos','Entrenos'],['gastos','Gastos'],['alimentos','Alimentos'],['recetas','Recetas'],['ingredientes','Ingredientes'],['rutina','Rutina'],['semana','Menú por día']].map(function(t){ return '<option value="'+t[0]+'">'+t[1]+'</option>'; }).join('')+
     '</select><button class="btn" onclick="exportarCSV()">CSV</button></div><div class="btns"><button class="link" onclick="exportarTodo()">Copia completa (JSON)</button></div></div>';
   h+='<div class="card"><div class="row between"><span class="sub">'+esc(lsGet('email',''))+'</span><button class="btn ghost" onclick="salir()">Cerrar sesión</button></div>'+
     '<div class="btns"><button class="link" onclick="sincronizar(true)">🔄 Actualizar ahora</button></div></div>';
-  $('mas').innerHTML=h;
+  $('mas').innerHTML=h; pintarAgenda(S.agendaTipo||'laboral');
 }
+function pintarAgenda(tipo){
+  S.agendaTipo=tipo; var it=core.apiAgenda(tipo);
+  $('agenda').innerHTML='<div class="seg">'+[['laboral','Lun a vie'],['sabado','Sábado'],['domingo','Domingo']].map(function(t){ return '<button class="'+(t[0]===tipo?'on':'')+'" onclick="pintarAgenda(\''+t[0]+'\')">'+t[1]+'</button>'; }).join('')+'</div>'+
+    it.map(function(i){ return '<div class="rrow"><input class="in hora" type="time" value="'+esc(i.hora)+'" onchange="guardarAg(\''+i.id+'\',this.value,null)"><input class="in" style="flex:1" value="'+esc(i.texto)+'" onchange="guardarAg(\''+i.id+'\',null,this.value)"><button class="x" onclick="borrarAg(\''+i.id+'\')">✕</button></div>'; }).join('')+
+    '<div class="btns"><button class="btn" onclick="nuevoAg()">+ Agregar</button></div>';
+}
+function guardarAg(id,hora,texto){ var i=core.apiAgenda(S.agendaTipo).find(function(x){ return x.id===id; }); if(!i) return;
+  call('apiGuardarAgenda',{id:id,tipo_dia:S.agendaTipo,hora:hora||i.hora,texto:texto==null?i.texto:texto}).then(function(){ if(hora) pintarAgenda(S.agendaTipo); toast('Guardado'); }); }
+function borrarAg(id){ if(!confirm('¿Sacar esto de tu día?')) return; call('apiBorrarAgenda',id).then(function(){ pintarAgenda(S.agendaTipo); }); }
+function nuevoAg(){ call('apiGuardarAgenda',{tipo_dia:S.agendaTipo,hora:'12:00',texto:'Nueva actividad'}).then(function(){ pintarAgenda(S.agendaTipo); toast('Agregado a las 12:00: cambiá la hora y el texto'); }); }
 function guardarAjustes(){
-  var a={}; ['kcal_dia','prot_dia','peso_objetivo','pasos_objetivo','kcal_familia','kcal_libre','max_dia_permitido','presupuesto_mes'].forEach(function(k){ a[k]=$('a_'+k).value.replace(/\./g,k==='peso_objetivo'?'.':'').replace(',','.'); });
-  a.fecha_inicio=$('a_fecha_inicio').value; a.usar_whey=$('a_whey').checked; a.gustos=$('a_gustos').value;
+  var a={}; ['kcal_dia','prot_dia','peso_objetivo','pasos_objetivo','kcal_libre','max_dia_permitido','presupuesto_mes'].forEach(function(k){ a[k]=$('a_'+k).value.replace(/\./g,k==='peso_objetivo'?'.':'').replace(',','.'); });
+  a.fecha_inicio=$('a_fecha_inicio').value; a.gustos=$('a_gustos').value;
   call('apiGuardarAjustes',a).then(function(r){ pintarAjustes(r); toast('✅ Guardado'); });
 }
-function cambiarRecordatorio(id,c){ call('apiRecordatorio',id,c).then(function(r){ S.data.aj=r; var el=document.activeElement; if(!(el&&el.type==='time')) pintarAjustes(r); }); }
-async function vincularTelegram(){
-  if(!CONF.BOT_USERNAME){ toast('Falta BOT_USERNAME en config.js'); return; }
-  var b=new Uint8Array(18); crypto.getRandomValues(b);
-  var codigo=btoa(String.fromCharCode.apply(null,b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-  core.setConfig({ telegram_codigo: codigo }); guardarLocal(true);
-  await sincronizar();
-  if(cola.length){ toast('Necesito internet para vincular'); return; }
-  window.open('https://t.me/'+CONF.BOT_USERNAME+'?start='+codigo,'_blank');
-  toast('En Telegram tocá INICIAR. Después volvé acá.');
-  setTimeout(function(){ descargar(false); },15000);
-}
-function desvincular(){ if(!confirm('¿Dejar de recibir recordatorios por Telegram?')) return; core.setConfig({telegram_chat_id:null}); guardarLocal(); cargar('apiAjustes',[],pintarAjustes); }
 function descargarArchivo(nombre,contenido,tipo){
   var a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([contenido],{type:tipo})); a.download=nombre; document.body.appendChild(a); a.click();
   setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },1000);

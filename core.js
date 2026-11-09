@@ -9,8 +9,9 @@ export const COMIDAS = ['Desayuno', 'Almuerzo', 'Merienda', 'Cena'];
 export const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 export const DIAS_LARGO = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 export const ESPECIALES = ['FAMILIA', 'LIBRE', 'PERMITIDO'];
-export const OBJETIVO_COMIDA = { Desayuno: [450, 35], Almuerzo: [600, 45], Merienda: [330, 33], Cena: [650, 50] };
-export const TABLAS = ['config', 'alimentos', 'recetas', 'ingredientes', 'plantilla', 'semana', 'rutina', 'comidas', 'diario', 'entrenos', 'gastos', 'recordatorios'];
+export const OBJETIVO_COMIDA = { Desayuno: [430, 32], Almuerzo: [520, 48], Merienda: [340, 30], Cena: [570, 50] };
+export const TABLAS = ['config', 'alimentos', 'recetas', 'ingredientes', 'plantilla', 'semana', 'rutina', 'comidas', 'diario', 'entrenos', 'gastos', 'recordatorios', 'agenda'];
+export const TIPOS_DIA = { laboral: 'Lunes a viernes', sabado: 'Sábado', domingo: 'Domingo' };
 const GRUPO = { Desayuno: 'Desayuno', Merienda: 'Merienda', Almuerzo: 'Principal', Cena: 'Principal' };
 const EMOJI_COMIDA = { Desayuno: '☕', Almuerzo: '🍽️', Merienda: '🧉', Cena: '🌙', Snack: '🍎' };
 const ORDEN_CAT = ['Carnicería', 'Verdulería', 'Lácteos y fiambres', 'Panadería', 'Almacén', 'Suplementos'];
@@ -160,7 +161,8 @@ export function crearCore(D, opts) {
   function poolDe(grupo) {
     idx();
     const whey = usaWhey();
-    return D.recetas.filter(r => r.activa !== false && GRUPO[r.comida] === grupo && r._ing.length && (whey || !tieneWhey(r)));
+    // las versiones frescas solo aparecen cuando las elegís en lugar de la original
+    return D.recetas.filter(r => r.activa !== false && r.origen !== 'Fresca' && GRUPO[r.comida] === grupo && r._ing.length && (whey || !tieneWhey(r)));
   }
 
   /* ---------- Registros ---------- */
@@ -395,19 +397,21 @@ export function crearCore(D, opts) {
   }
 
   /* ---------- Calorías por comida, permitido ---------- */
-  function kcalSlot(valor) {
-    if (!valor) return Number(C('kcal_libre', 650));
+  /** Libre en desayuno o merienda (ej. desayuno afuera) vale lo de esa comida; en almuerzo o cena, kcal_libre. */
+  const kcalLibre = comida => (comida === 'Desayuno' || comida === 'Merienda') ? OBJETIVO_COMIDA[comida][0] : Number(C('kcal_libre', 650));
+  function kcalSlot(valor, comida) {
+    if (!valor) return kcalLibre(comida);
     const v = String(valor).toUpperCase();
     if (v === 'FAMILIA') return Number(C('kcal_familia', 750));
-    if (v === 'LIBRE') return Number(C('kcal_libre', 650));
+    if (v === 'LIBRE') return kcalLibre(comida);
     if (v === 'PERMITIDO') return 0;
     const rec = buscarReceta(valor);
-    return rec ? rec.kcal : Number(C('kcal_libre', 650));
+    return rec ? rec.kcal : kcalLibre(comida);
   }
   function kcalDisponibleComida(fecha, comida) {
     const t = totalesDia(fecha), plan = planDe(fecha);
     let resto = 0;
-    COMIDAS.forEach(c => { if (c !== comida && !t.comidas[c]) resto += kcalSlot(plan[c]); });
+    COMIDAS.forEach(c => { if (c !== comida && !t.comidas[c]) resto += kcalSlot(plan[c], c); });
     return kcalDia() - t.kcal - resto;
   }
   function calcularPermitido(f) {
@@ -422,7 +426,7 @@ export function crearCore(D, opts) {
         if (reg[c]) return;
         const v = plan[c];
         if (String(v).toUpperCase() === 'PERMITIDO') { slots.push({ fecha: d, comida: c }); return; }
-        const k = kcalSlot(v);
+        const k = kcalSlot(v, c);
         planificado += k; planPorDia[d] += k;
       });
     }
@@ -550,12 +554,22 @@ export function crearCore(D, opts) {
     return { txt: '➕ Mantené ' + n1(ult.peso) + ' kg y buscá +1 rep.', peso: ult.peso };
   }
   function fmtDescanso(s) { s = Number(s) || 0; if (s < 120 && s % 60 !== 0) return s + ' s'; return Math.floor(s / 60) + (s % 60 ? ':' + ('0' + (s % 60)).slice(-2) : '') + ' min'; }
-  function planCardio(fecha) {
-    const sem = nroSemana(fecha), d = dow(fecha), finde = d === 0 || d === 6;
-    if (sem <= 2) return finde ? 'Cinta: 45–60 min a 5–5,5 km/h, inclinación 2.' : 'Cinta después de la fuerza: 30–40 min a 5–5,5 km/h, inclinación 2.';
-    if (d === 3 || d === 6) return 'Cinta (intervalos): 5 min caminando + 8 × (1 min trote a ~8 km/h + 2 min caminando) + 5 min caminando.';
-    return finde ? 'Cinta: 45–60 min caminata inclinada.' : 'Cinta: 30–40 min caminata inclinada (nivel 2–3).';
+  /** Cinta: arranca de cero en config.cardio_inicio. Lunes a viernes 30 min a la mañana + 30 después de la fuerza; finde una sola tanda. */
+  function cardioDe(fecha) {
+    const ini = String(C('cardio_inicio', '') || fechaInicio()).slice(0, 10);
+    const sem = Math.max(1, Math.floor(diffDias(lunesDe(ini), lunesDe(fecha)) / 7) + 1), d = dow(fecha), finde = d === 0 || d === 6;
+    let m, t, f;
+    if (sem <= 2) { m = '30 min a 5 km/h, inclinación 2'; t = '30 min a 5–5,5 km/h, inclinación 2'; f = '45 min a 5–5,5 km/h, inclinación 2'; }
+    else if (sem <= 4) { m = '30 min a 5,5 km/h, inclinación 3'; t = '30 min a 5,5 km/h, inclinación 4'; f = '50–60 min a 5,5 km/h, inclinación 3–4'; }
+    else {
+      m = '30 min a 5,5 km/h, inclinación 4';
+      t = (d === 2 || d === 4) ? 'intervalos: 5 min caminando + 7 × (1 min trotando a 7–8 km/h + 2 min caminando) + 4 min caminando' : '30 min a 5,5–6 km/h, inclinación 5–6';
+      f = '60 min a 5,5 km/h, inclinación 4–5 (o caminata afuera a paso rápido)';
+    }
+    if (d === 6) f += ' · desde las 18 h, puede ser caminata afuera';
+    return { sem, manana: m, tarde: t, finde: f, texto: 'Semana ' + sem + ' de cinta · ' + (finde ? f : 'Mañana: ' + m + ' · Tarde: ' + t) };
   }
+  const planCardio = fecha => cardioDe(fecha).texto;
 
   /* ---------- Dieta semanal ---------- */
   function rangoDieta() {
@@ -675,7 +689,7 @@ export function crearCore(D, opts) {
       h.push('<table><tr><th colspan="3">' + capital(fechaCorta(dia.fecha)) + '</th></tr>');
       dia.comidas.forEach(x => {
         if (x.especial) {
-          const t = { FAMILIA: 'Comida familiar: serví primero proteína y ensalada, y pesá el plato', LIBRE: 'Comida libre (~600 kcal, 40 g de proteína)', PERMITIDO: 'Permitido del finde (la app te dice cuánto)' }[String(x.especial).toUpperCase()] || x.especial;
+          const t = { FAMILIA: 'Comida familiar: serví primero proteína y ensalada, y pesá el plato', LIBRE: x.comida === 'Desayuno' ? 'Desayuno afuera: café con leche + tostado o 2 medialunas como mucho (~430 kcal)' : 'Comida libre (~600 kcal, 40 g de proteína)', PERMITIDO: 'Permitido del finde (la app te dice cuánto)' }[String(x.especial).toUpperCase()] || x.especial;
           h.push('<tr><td class="c">' + x.comida + '</td><td class="esp" colspan="2">' + esc(t) + '</td></tr>');
           return;
         }
@@ -702,7 +716,14 @@ export function crearCore(D, opts) {
     if (!rec) return null;
     return { id: rec.id, nombre: rec.nombre, comida: rec.comida, kcal: r0(rec.kcal), prot: r0(rec.prot), carb: r0(rec.carb), grasa: r0(rec.grasa),
       tiempo: rec.tiempo || '', ing: rec._ing.map(it => ingredienteTxt(it).replace(/~/g, '≈ ')), pasos: String(rec.pasos || ''), prep: String(rec.prep || ''),
-      activa: rec.activa !== false, origen: rec.origen || '' };
+      activa: rec.activa !== false, origen: rec.origen || '', fresca: alterna(rec) };
+  }
+  /** La versión fresca de una receta, o la original si esta ya es la fresca. */
+  function alterna(rec) {
+    const f = rec.fresca_id ? buscarReceta(rec.fresca_id) : null;
+    if (f) return { id: f.id, nombre: f.nombre, kcal: r0(f.kcal), tipo: 'fresca' };
+    const o = D.recetas.find(r => r.fresca_id === rec.id && r.activa !== false);
+    return o ? { id: o.id, nombre: o.nombre, kcal: r0(o.kcal), tipo: 'original' } : null;
   }
   const api = {};
   api.apiHoy = function (fecha) {
@@ -714,8 +735,15 @@ export function crearCore(D, opts) {
     const comidas = COMIDAS.map(c => {
       const v = plan[c], esp = esEspecial(v) ? String(v).toUpperCase() : '';
       const o = { comida: c, valor: esp || (buscarReceta(v) || {}).nombre || '', especial: esp, hechos: regs.filter(x => x.comida === c), rec: esp ? null : recetaWeb(buscarReceta(v)) };
-      if (esp === 'FAMILIA' || esp === 'LIBRE') o.disponible = r0(Math.max(0, kcalDisponibleComida(fecha, c)));
+      if (esp === 'FAMILIA' || esp === 'LIBRE') o.disponible = (esp === 'LIBRE' && GRUPO[c] !== 'Principal') ? kcalLibre(c) : r0(Math.max(0, kcalDisponibleComida(fecha, c)));
       if (esp === 'PERMITIDO' && perm) { const s = perm.porSlot.find(x => x.fecha === fecha && x.comida === c); o.disponible = s ? r0(s.kcal) : 0; }
+      // Mover el permitido entre almuerzo y cena del mismo día
+      const otra = c === 'Almuerzo' ? 'Cena' : c === 'Cena' ? 'Almuerzo' : null;
+      if (otra) {
+        const vOtra = String(plan[otra] || '').toUpperCase(), otraHecha = regs.some(x => x.comida === otra);
+        if (!esp && !o.hechos.length && vOtra === 'PERMITIDO' && !otraHecha) o.moverDesde = otra;   // "usar el permitido acá"
+        if (esp === 'PERMITIDO' && !o.hechos.length && !esEspecial(plan[otra])) o.moverA = otra;       // "lo usé en la otra comida"
+      }
       return o;
     });
     const dd = datosDia(fecha);
@@ -939,7 +967,7 @@ export function crearCore(D, opts) {
     invalidar();
     return api.apiRecetas();
   };
-  function limpiarReceta(r) { return { id: r.id, codigo: r.codigo || null, nombre: r.nombre, comida: r.comida, tiempo: r.tiempo || null, pasos: r.pasos || null, prep: r.prep || null, origen: r.origen || 'Base', activa: r.activa !== false }; }
+  function limpiarReceta(r) { return { id: r.id, codigo: r.codigo || null, nombre: r.nombre, comida: r.comida, tiempo: r.tiempo || null, pasos: r.pasos || null, prep: r.prep || null, origen: r.origen || 'Base', activa: r.activa !== false, fresca_id: r.fresca_id || null }; }
   /** Propuesta de la IA → receta con macros de tu tabla (sin guardar). */
   api.recetaDesdeIA = function (comida, r) {
     const ing = [], descartados = [];
@@ -1010,6 +1038,80 @@ export function crearCore(D, opts) {
     if (/^\d{1,2}:\d{2}$/.test(cambios.hora || '')) r.hora = ('0' + cambios.hora).slice(-5);
     escribir({ tipo: 'upsert', tabla: 'recordatorios', fila: Object.assign({}, r) });
     return api.apiAjustes();
+  };
+
+  /** Pasa el permitido a 'comida' (almuerzo o cena) y lo que había ahí va a la otra comida del día. */
+  api.apiMoverPermitido = function (fecha, comida) {
+    if (GRUPO[comida] !== 'Principal') throw new Error('El permitido se mueve entre almuerzo y cena');
+    const plan = planDe(fecha), reg = totalesDia(fecha).comidas;
+    const origen = COMIDAS.find(c => c !== comida && GRUPO[c] === 'Principal' && String(plan[c]).toUpperCase() === 'PERMITIDO' && !reg[c]);
+    if (!origen) throw new Error('Ese día no tiene un permitido pendiente para mover');
+    asegurarSemana(fecha);
+    const v = plan[comida];
+    setSemana(fecha, comida, 'PERMITIDO');
+    setSemana(fecha, origen, esEspecial(v) ? '' : v);
+    invalidar();
+    return api.apiHoy(fecha);
+  };
+
+  /* ---------- Calculadora del permitido ---------- */
+  const RAPIDOS = [['🍕', 'Pizza de muzzarella', 110, 'Porción de pizza'], ['🥟', 'Empanada de carne al horno', 90, 'Empanada'],
+    ['🍔', 'Medallón de hamburguesa comercial', 110, 'Medallón de hamburguesa'], ['🍞', 'Pan de hamburguesa', 60, 'Pan de hamburguesa'],
+    ['🍟', 'Papas fritas', 150, 'Porción de papas fritas'], ['🥩', 'Asado (tira o vacío, cocido)', 250, 'Porción de asado'],
+    ['🌭', 'Chorizo parrillero', 100, 'Chorizo'], ['🍖', 'Milanesa de carne frita', 180, 'Milanesa frita'],
+    ['🍺', 'Cerveza', 473, 'Lata de cerveza'], ['🥃', 'Fernet con Coca Zero (trago)', 300, 'Fernet con Coca Zero'],
+    ['🥃', 'Fernet con Coca común (trago)', 300, 'Fernet con Coca común'], ['🥤', 'Coca-Cola común', 350, 'Vaso grande de Coca'],
+    ['🥐', 'Medialuna', 45, 'Medialuna'], ['🍮', 'Dulce de leche', 20, 'Cucharada de dulce de leche']];
+  api.apiCalculadora = function () {
+    const f = hoyK(), p = calcularPermitido(f);
+    const slots = p.porSlot.map(s => ({ fecha: s.fecha, comida: s.comida, hoy: s.fecha === f, kcal: r0(s.kcal), topeado: s.topeado,
+      txt: (s.fecha === f ? 'Hoy' : capital(DIAS_LARGO[dow(s.fecha)])) + ' · ' + s.comida.toLowerCase() }));
+    const rapidos = RAPIDOS.map(([emoji, n, g, nombre]) => {
+      const a = buscarAlimento(n); if (!a) return null;
+      return { emoji, nombre, gramos: g, tabla: true, k100: { k: Number(a.kcal) || 0, p: Number(a.prot) || 0, c: Number(a.carb) || 0, g: Number(a.grasa) || 0 }, kcal: r0((Number(a.kcal) || 0) * g / 100) };
+    }).filter(Boolean);
+    return { slots, disponible: r0(p.disponible), banco: r0(p.banco), rapidos, tope: Number(C('max_dia_permitido', 3000)) };
+  };
+
+  /* ---------- Mi día (rutina diaria) ---------- */
+  const tipoDia = f => { const d = dow(f); return d === 0 ? 'domingo' : d === 6 ? 'sabado' : 'laboral'; };
+  const claveHora = h => (String(h).slice(0, 5) < '05:00' ? '2' : '1') + String(h).slice(0, 5); // 00:30 va al final del día
+  api.apiMiDia = function (fecha) {
+    fecha = fecha || hoyK();
+    const tipo = tipoDia(fecha), plan = planDe(fecha), card = cardioDe(fecha), rut = rutinaDia(dow(fecha));
+    const comidaTxt = c => {
+      const v = plan[c], e = String(v || '').toUpperCase();
+      if (e === 'PERMITIDO') return '🍕 tu permitido';
+      if (e === 'LIBRE') return c === 'Desayuno' ? 'afuera / libre (~' + kcalLibre(c) + ' kcal)' : 'libre (~' + kcalLibre(c) + ' kcal)';
+      if (e === 'FAMILIA') return 'comida familiar';
+      const r = buscarReceta(v); return r ? r.nombre : 'a elegir';
+    };
+    const tok = { desayuno: comidaTxt('Desayuno'), almuerzo: comidaTxt('Almuerzo'), merienda: comidaTxt('Merienda'), cena: comidaTxt('Cena'),
+      entreno: rut.length ? rut.slice(0, 2).map(r => r.ejercicio).join(', ') + (rut.length > 2 ? ' y ' + (rut.length - 2) + ' más' : '') : 'hoy no toca fuerza',
+      cinta_manana: card.manana, cinta_tarde: card.tarde, cinta: card.finde };
+    const items = D.agenda.filter(a => a.tipo_dia === tipo).sort((a, b) => claveHora(a.hora).localeCompare(claveHora(b.hora)))
+      .map(a => ({ id: a.id, hora: String(a.hora).slice(0, 5), texto: String(a.texto).replace(/\{(\w+)\}/g, (m, k) => tok[k] !== undefined ? tok[k] : m) }));
+    let iAhora = -1;
+    if (fecha === hoyK()) { const h = claveHora(hhmm()); items.forEach((it, i) => { if (claveHora(it.hora) <= h) iAhora = i; }); }
+    items.forEach((it, i) => it.estado = fecha !== hoyK() ? '' : i < iAhora ? 'pasado' : i === iAhora ? 'ahora' : 'proximo');
+    return { fecha, tipo, tipoTxt: TIPOS_DIA[tipo], items, ahora: items[iAhora] || null, sigue: items[iAhora + 1] || null };
+  };
+  api.apiAgenda = tipo => D.agenda.filter(a => a.tipo_dia === tipo).sort((a, b) => claveHora(a.hora).localeCompare(claveHora(b.hora)))
+    .map(a => ({ id: a.id, hora: String(a.hora).slice(0, 5), texto: a.texto }));
+  api.apiGuardarAgenda = function (it) {
+    if (!TIPOS_DIA[it.tipo_dia]) throw new Error('Tipo de día inválido');
+    if (!/^\d{1,2}:\d{2}$/.test(it.hora || '')) throw new Error('Hora inválida');
+    let fila = it.id ? D.agenda.find(a => a.id === it.id) : null;
+    if (!fila) { fila = { id: uuid() }; D.agenda.push(fila); }
+    Object.assign(fila, { tipo_dia: it.tipo_dia, hora: ('0' + it.hora).slice(-5), texto: String(it.texto || '').slice(0, 200) || '…' });
+    escribir({ tipo: 'upsert', tabla: 'agenda', fila: Object.assign({}, fila) });
+    return api.apiAgenda(it.tipo_dia);
+  };
+  api.apiBorrarAgenda = function (id) {
+    const i = D.agenda.findIndex(a => a.id === id); if (i < 0) return [];
+    const tipo = D.agenda[i].tipo_dia; D.agenda.splice(i, 1);
+    escribir({ tipo: 'delete', tabla: 'agenda', clave: { id } });
+    return api.apiAgenda(tipo);
   };
 
   /** Todo para que la app abra al instante. */

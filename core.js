@@ -512,21 +512,26 @@ export function crearCore(D, opts) {
     return nec;
   }
   function semanaCompras() { const hoy = hoyK(), desde = dow(hoy) === 0 ? addDias(hoy, 1) : hoy; return { desde, hasta: addDias(lunesDe(desde), 6) }; }
-  function armarLista(tipo) {
-    const margen = Number(C('margen_compras', 0.1)), sem = semanaCompras();
-    const necSem = necesidades(sem.desde, diffDias(sem.desde, sem.hasta) + 1);
-    const necMes = tipo === 'semanal' ? null : necesidades(sem.desde, 28);
-    const items = [];
+  /** Se compra una vez por semana: todo lo que usa el menú de hoy al domingo, sin importar si antes era "mensual". */
+  const ENVASE_SUELTO = ['kg', 'g', 'litro', '', 'unidad', 'docena'];
+  /** Envases que duran más de una semana (aceite, yerba, pan rallado…): van a "revisá si te queda", no a comprar. */
+  function duraVariasSemanas(f, usa) {
+    const gxu = Number(f.g_por_unidad) || 1;
+    return ENVASE_SUELTO.indexOf(String(f.unidad || '')) < 0 && gxu > 1 && usa < gxu * 0.5;
+  }
+  function armarLista() {
+    const margen = Number(C('margen_compras', 0.1)), sem = semanaCompras(), dias = diffDias(sem.desde, sem.hasta) + 1;
+    const nec = necesidades(sem.desde, dias);
+    const items = [], revisar = [];
     D.alimentos.forEach(f => {
-      const fr = String(f.frecuencia), k = norm(f.nombre);
-      let usa = 0, fijo = 0;
-      if (fr === 'Semanal' && tipo !== 'mensual') usa = necSem[k] || 0;
-      else if (fr === 'Mensual' && tipo !== 'semanal') { usa = necMes[k] || 0; fijo = Number(f.fijo_mensual_g) || 0; }
-      else return;
+      if (String(f.frecuencia) === 'No compro') return;
+      const k = norm(f.nombre), usa = nec[k] || 0, fijo = (Number(f.fijo_mensual_g) || 0) * dias / 30;
       const base = usa + fijo, g = usa * (1 + margen) + fijo;
-      if (g > 1) items.push({ nombre: f.nombre, seccion: f.categoria, g, base, f });
+      if (g <= 1) return;
+      // todo va a la lista de la semana, en gramos; vos tachás lo que ya tenés
+      items.push({ nombre: f.nombre, seccion: f.categoria, g, base, f, envase: fijo > 0 || duraVariasSemanas(f, base) });
     });
-    return { items, sem };
+    return { items, revisar, sem };
   }
   const ordenCat = (a, b) => (ORDEN_CAT.indexOf(a) + 99) % 99 - (ORDEN_CAT.indexOf(b) + 99) % 99;
   function gastosMes(fecha) {
@@ -623,7 +628,7 @@ export function crearCore(D, opts) {
     } else {
       Object.keys(totalAlim).forEach(k => {
         const f = buscarAlimento(k); if (!f) return;
-        (String(f.frecuencia) === 'Semanal' ? compras : despensa).push({ f, g: totalAlim[k] * (1 + margen), base: totalAlim[k] });
+        compras.push({ f, g: totalAlim[k] * (1 + margen), base: totalAlim[k], envase: duraVariasSemanas(f, totalAlim[k]) });
       });
     }
     const perecederos = D.alimentos.filter(f => Number(f.perecedero_dias) > 0 && Number(f.perecedero_dias) <= 5 && totalAlim[norm(f.nombre)] && f.categoria !== 'Carnicería')
@@ -649,7 +654,7 @@ export function crearCore(D, opts) {
     Object.keys(grupos).sort(ordenCat).forEach(g => {
       h.push('<tr><td class="sec" colspan="3">' + esc(g) + '</td></tr>');
       grupos[g].sort((a, b) => String(a.f.nombre).localeCompare(String(b.f.nombre))).forEach(i =>
-        h.push('<tr><td class="chk"><div class="box2"></div></td><td>' + esc(i.f.nombre) + '</td><td>' + esc(pdfTxt(textoCompra(i.f, i.g, i.base))) + '</td></tr>'));
+        h.push('<tr><td class="chk"><div class="box2"></div></td><td>' + esc(i.f.nombre) + '</td><td>' + esc(pdfTxt(cantSemana(i))) + '</td></tr>'));
     });
     h.push('</table>');
     return h.join('');
@@ -703,7 +708,7 @@ export function crearCore(D, opts) {
     else { h.push('<div class="sub">' + (d.modo === 'stock' ? 'Solo lo que no cubre tu stock.' : 'Es exactamente lo que usa este menú (con un 10% de margen). Fijate qué ya tenés y tachalo.') + '</div>'); h.push(tablaCompras(d.compras)); }
     if (d.justos.length) h.push('<h2>Te falta poco: fijate si te alcanza</h2><div class="sub">Ya tenés de esto, pero la semana usa un poco más de lo que cargaste.</div>' + tablaCompras(d.justos));
     if (d.opcionales.length) h.push('<h2>Opcionales</h2><div class="sub">Condimentos que usan algunas recetas. Si no tenés, hacelas igual sin eso.</div>' + tablaCompras(d.opcionales));
-    if (d.despensa.length) h.push('<h2>Despensa: chequeá que tengas</h2><div class="sub">Cosas de la compra mensual que este menú usa esta semana.</div>' + tablaCompras(d.despensa));
+    if (d.despensa.length) h.push('<h2>Revisá si te queda</h2><div class="sub">Vienen en envases que duran más de una semana: comprá solo si se te terminó.</div>' + tablaCompras(d.despensa));
     h.push('<h2 class="pb">Recetas de la semana</h2>');
     d.recetas.forEach(r => h.push('<div class="rec"><b>' + esc(r.nombre) + '</b> <span class="sub">(' + n0(r.kcal) + ' kcal, ' + n0(r.prot) + ' g prot' + (r.tiempo ? ', ' + r.tiempo + ' min' : '') + ')</span>' +
       '<div class="ing">' + ing(r) + '</div><div class="pasos">' + esc(r.pasos || '') + '</div>' + (r.prep ? '<div class="ing"><b>Meal prep:</b> ' + esc(r.prep) + '</div>' : '') + '</div>'));
@@ -894,7 +899,7 @@ export function crearCore(D, opts) {
     guardarSemana(res.plan);
     setConfig({ dieta_modo: modo, dieta_compra: hoyK() });
     const d = datosDieta(r, modo, res.faltan);
-    const fila = i => ({ nombre: i.f.nombre, cant: textoCompra(i.f, i.g, i.base) });
+    const fila = i => ({ nombre: i.f.nombre, cant: cantSemana(i) });
     return { html: htmlDieta(d), resumen: resumenDieta(d), kcal: r0(d.kcalProm), prot: r0(d.protProm), modo,
       compras: d.compras.map(fila), justos: d.justos.map(fila), opcionales: d.opcionales.map(fila),
       freezer: d.freezer.map(x => x.alimento + ' ' + n0(x.g) + ' g → ' + DIAS_LARGO[dow(x.fecha)] + ' (' + x.comida.toLowerCase() + ')'), semana: api.apiSemana(r.desde) };
@@ -913,11 +918,15 @@ export function crearCore(D, opts) {
     }
     return { html: htmlDieta(datosDieta(r, modo, faltan)) };
   };
-  api.apiLista = function (tipo) {
-    tipo = ['semanal', 'mensual', 'ambas'].indexOf(tipo) >= 0 ? tipo : 'semanal';
-    const r = armarLista(tipo), grupos = {};
-    r.items.sort((a, b) => a.nombre.localeCompare(b.nombre)).forEach(i => (grupos[i.seccion] = grupos[i.seccion] || []).push({ nombre: i.nombre, cant: textoCompra(i.f, i.g, i.base) }));
-    return { tipo, rango: fechaCorta(r.sem.desde) + ' al ' + fechaCorta(r.sem.hasta), secciones: Object.keys(grupos).sort(ordenCat).map(g => ({ nombre: g, items: grupos[g] })), gastos: api.apiGastosResumen() };
+  /** Envases grandes (aceite, yerba, fideos…): solo lo que usás en la semana, sin redondear al paquete. */
+  const cantSemana = i => i.envase ? pesoTxt(i.g, /\d\s?(ml|L)\b/.test(String(i.f.unidad || ''))) + ' (para la semana)' : textoCompra(i.f, i.g, i.base);
+  api.apiLista = function () {
+    const r = armarLista(), grupos = {};
+    r.items.sort((a, b) => a.nombre.localeCompare(b.nombre)).forEach(i => (grupos[i.seccion] = grupos[i.seccion] || []).push({ nombre: i.nombre, cant: cantSemana(i) }));
+    return { tipo: 'semanal', rango: (r.sem.desde === hoyK() ? 'hoy' : fechaCorta(r.sem.desde)) + ' al ' + fechaCorta(r.sem.hasta),
+      secciones: Object.keys(grupos).sort(ordenCat).map(g => ({ nombre: g, items: grupos[g] })),
+      revisar: r.revisar.sort((a, b) => a.nombre.localeCompare(b.nombre)).map(i => ({ nombre: i.nombre, cant: 'usás ≈ ' + pesoTxt(i.base, /\d\s?(ml|L)\b/.test(String(i.f.unidad || ''))) + ' · ' + String(i.f.unidad) })),
+      gastos: api.apiGastosResumen() };
   };
   api.apiStock = function () {
     const f = D.config.stock_fecha;

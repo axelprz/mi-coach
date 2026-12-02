@@ -1,6 +1,6 @@
 // La app abre aunque no haya señal y siempre trae la última versión cuando hay internet.
 // Solo guarda los archivos de la app: tus datos van directo (y cifrados) a tu base de Supabase.
-const CACHE = 'mi-coach-v4';
+const CACHE = 'mi-coach-v5';
 const ARCHIVOS = ['./', './index.html', './core.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/dist/umd/supabase.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS))); self.skipWaiting(); });

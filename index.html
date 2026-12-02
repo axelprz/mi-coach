@@ -198,13 +198,13 @@ $('sheetBg').addEventListener('click',function(e){ if(e.target.id==='sheetBg') c
 // Las cuentas se hacen en el celular (instantáneo) y cada cambio se guarda en la base en segundo plano.
 var CLAVES = { config:['user_id'], semana:['user_id','fecha','comida'], diario:['user_id','fecha'], plantilla:['user_id','semana','dia','comida'] };
 var COLS = {
-  config:['user_id','kcal_dia','prot_dia','max_dia_permitido','ahorro_max_dia','kcal_familia','kcal_libre','fecha_inicio','peso_objetivo','pasos_objetivo','presupuesto_mes','margen_compras','usar_whey','dieta_modo','dieta_compra','stock_fecha','zona_horaria','telegram_chat_id','telegram_codigo','gustos','cardio_inicio'],
-  alimentos:['id','user_id','nombre','categoria','kcal','prot','carb','grasa','frecuencia','unidad','g_por_unidad','fijo_mensual_g','stock_g','fuente','pieza','g_por_pieza','perecedero_dias'],
+  config:['user_id','kcal_dia','prot_dia','max_dia_permitido','ahorro_max_dia','kcal_familia','kcal_libre','fecha_inicio','peso_objetivo','pasos_objetivo','presupuesto_mes','margen_compras','usar_whey','dieta_modo','dieta_compra','stock_fecha','zona_horaria','telegram_chat_id','telegram_codigo','gustos','cardio_inicio','kcal_semana'],
+  alimentos:['id','user_id','nombre','categoria','kcal','prot','carb','grasa','frecuencia','unidad','g_por_unidad','fijo_mensual_g','stock_g','fuente','pieza','g_por_pieza','perecedero_dias','abierto'],
   recetas:['id','user_id','codigo','nombre','comida','tiempo','pasos','prep','origen','activa','fresca_id'],
   ingredientes:['id','user_id','receta_id','alimento_id','gramos'],
   plantilla:['user_id','semana','dia','comida','especial','receta_id'],
   semana:['user_id','fecha','comida','receta_id','especial'],
-  rutina:['id','user_id','dia','orden','ejercicio','series','reps_min','reps_max','descanso_s','nota'],
+  rutina:['id','user_id','dia','orden','ejercicio','series','reps_min','reps_max','descanso_s','nota','grupo'],
   comidas:['id','user_id','fecha','hora','comida','descripcion','gramos','kcal','prot','carb','grasa','origen','receta_id','creado'],
   diario:['user_id','fecha','peso','pasos','cintura','sueno','cardio_min','entreno','nota'],
   entrenos:['id','user_id','fecha','ejercicio','peso','reps','nota'],
@@ -362,7 +362,7 @@ async function iniciar(user){
 (async function(){
   if(!window.supabase || !CONF.SUPABASE_URL || /TU-PROYECTO/.test(CONF.SUPABASE_URL)){ $('main').innerHTML='<div class="card warnbox">Falta configurar <b>config.js</b> con la URL y la key de tu proyecto de Supabase.</div>'; return; }
   sb=supabase.createClient(CONF.SUPABASE_URL, CONF.SUPABASE_ANON_KEY, { auth:{ persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storageKey:'mi-coach-sesion' } });
-  CORE=await import('./core.js?v=8');
+  CORE=await import('./core.js?v=10');
   try{ Object.keys(localStorage).forEach(function(k){ if(k==='conf'||k.indexOf('c:')===0) localStorage.removeItem(k); }); }catch(e){} // restos de la versión con Apps Script
   var s=await sb.auth.getSession();
   if(s.data && s.data.session) iniciar(s.data.session.user); else pantallaLogin();
@@ -421,7 +421,7 @@ function tarjetaComida(d,c){
   if(c.especial){
     var afuera=c.especial==='LIBRE'&&c.comida==='Desayuno';
     var t=afuera?'☕ Desayuno afuera':{FAMILIA:'👨‍👩‍👦 Comida familiar',LIBRE:'🆓 Comida libre',PERMITIDO:'🍕 Permitido'}[c.especial];
-    var tip=afuera?'Café con leche + tostado de jamón y queso, o 2 medialunas como mucho. Después anotalo con texto libre.':{FAMILIA:'Serví primero proteína y ensalada, carbohidratos al final. Contame qué comiste.',LIBRE:'Elegí vos: apuntá a ~600 kcal y 40 g de proteína.',PERMITIDO:'Disfrutalo sin culpa, ya está contemplado. Usá la calculadora para ver qué te entra.'}[c.especial];
+    var tip=afuera?'Café con leche + tostado de jamón y queso, o 2 medialunas como mucho. Después anotalo con texto libre.':{FAMILIA:'Serví primero proteína y ensalada, carbohidratos al final. Contame qué comiste.',LIBRE:'Elegí vos: apuntá a ~600 kcal y 40 g de proteína.',PERMITIDO:'Comida libre: disfrutala sin contar ni anotar. Si querés saber qué te entra, usá la calculadora.'}[c.especial];
     h+='<div class="rec">'+t+'</div>'+(c.disponible!=null?'<div class="sub">Tenés ~'+n0(c.disponible)+' kcal para esta comida</div>':'')+'<div class="esp" style="margin-top:4px">'+tip+'</div>'+
       '<div class="btns"><button class="btn pri" onclick="anotar(\''+c.comida+'\')">✏️ Anotar lo que comí</button>'+(c.especial==='PERMITIDO'?'<button class="btn" onclick="abrirCalculadora(\''+d.fecha+'\',\''+c.comida+'\')">🧮 ¿Qué me entra?</button>':'<button class="btn" onclick="cambiar(\''+c.comida+'\')">🔄 Prefiero una receta</button>')+'</div>'+
       (c.moverA?'<div class="btns"><button class="link" onclick="moverPermitido(\''+c.moverA+'\')">↩️ Lo usé en '+laC(c.moverA)+': acá va una receta</button></div>':'')+'</div>';
@@ -633,9 +633,11 @@ function pintarSemana(d){
   h+='<div class="card"><b>🗓️ Armar la dieta</b><div class="sub" style="margin:4px 0 8px">Desde '+esc(d.rangoDieta)+'. Te genera el PDF con menú, recetas y lista de compras. Reemplaza el plan de esos días.</div>'+
     '<div class="btns"><button class="btn pri" onclick="armar(\'completo\')">🛒 Completa</button><button class="btn" onclick="armar(\'stock\')">📦 Con lo que tengo'+(d.stockItems?'':' (stock vacío)')+'</button></div>'+
     (d.esActual?'<div class="btns"><button class="link" onclick="pdfActual()">📄 PDF de lo que ya está armado</button></div>':'')+'</div>';
+  var ab=core.abiertos();
+  if(d.esActual&&ab.length) h+='<div class="card warnbox" style="margin-top:0">📭 <b>Abierto en la heladera:</b> '+ab.map(function(a){return esc(a.nombre.toLowerCase())+' ('+n0(a.g)+' g)';}).join(', ')+'<div class="btns"><button class="btn" onclick="armar(\''+(d.stockItems?'stock':'completo')+'\')">🔄 Reacomodar la semana para usarlo primero</button></div></div>';
   d.dias.forEach(function(x){
     if(x.pasado && x.comidas.every(function(c){return c.valor==='—';})) return;
-    h+='<div class="card day'+(x.hoy?' hoy':'')+'"><h3><span>'+esc(x.txt)+(x.hoy?' · hoy':'')+'</span><span class="sub">'+(x.kcal?n0(x.kcal)+' kcal':'')+'</span></h3>';
+    h+='<div class="card day'+(x.hoy?' hoy':'')+'"><h3><span>'+esc(x.txt)+(x.hoy?' · hoy':'')+'</span><span class="sub">'+(x.kcal?n0(x.kcal)+' kcal':'')+'</span></h3>'+(x.entreno?'<div class="sub" style="margin:-2px 0 4px">🏋️ '+esc(x.entreno)+'</div>':'');
     x.comidas.forEach(function(c){
       h+='<div class="mrow'+(c.hecho?' hecho':'')+'" onclick="tocarComida(\''+x.fecha+'\',\''+c.comida+'\',\''+c.id+'\','+(x.pasado?1:0)+')"><span class="c">'+EMO[c.comida]+' '+c.comida+'</span><span class="n">'+esc(c.especial?{FAMILIA:'Comida familiar',LIBRE:'Libre',PERMITIDO:'Permitido'}[String(c.valor).toUpperCase()]:c.valor)+'</span>'+(c.kcal?'<span class="k">'+c.kcal+'</span>':'')+'</div>';
     });
@@ -683,19 +685,20 @@ function cargarMas(){
 function pintarLista(d){
   S.data.lista=d;
   var key='lista_'+d.tipo+'_'+d.rango, marc=lsGet(key,{});
-  var h='<div class="seg">'+['semanal','mensual','ambas'].map(function(t){return '<button class="'+(d.tipo===t?'on':'')+'" onclick="S.listaTipo=\''+t+'\';call(\'apiLista\',\''+t+'\').then(pintarLista)">'+{semanal:'Semanal',mensual:'Mensual',ambas:'Ambas'}[t]+'</button>';}).join('')+'</div>'+
-    '<div class="sub">'+(d.tipo==='mensual'?'Despensa para 4 semanas':'Para '+esc(d.rango))+' · tocá lo que ya tenés o compraste</div>';
+  var h='<div class="sub" style="margin:4px 0 8px">🛒 Compra de la semana: lo que usa tu menú de '+esc(d.rango)+'. Tocá lo que ya tenés o compraste.</div>';
   if(!d.secciones.length) h+='<div class="empty">No hay nada para comprar 🎉</div>';
   d.secciones.forEach(function(s){
     h+='<div class="card"><div class="sec-t" style="margin-top:0">'+esc(s.nombre)+'</div>'+s.items.map(function(i){ var k=i.nombre, on=!!marc[k];
       return '<label class="chk'+(on?' tachado':'')+'"><input type="checkbox" '+(on?'checked':'')+' onchange="marcar(\''+jsq(key)+'\',\''+jsq(k)+'\',this)"><span class="t">'+esc(i.nombre)+'</span><span class="q">'+esc(i.cant)+'</span></label>'; }).join('')+'</div>';
   });
+  if(d.revisar&&d.revisar.length) h+='<div class="card"><div class="sec-t" style="margin-top:0">👀 Revisá si te queda</div><div class="sub" style="margin-bottom:4px">Duran más de una semana: comprá solo si se te terminó.</div>'+d.revisar.map(function(i){ var k='rev:'+i.nombre, on=!!marc[k];
+    return '<label class="chk'+(on?' tachado':'')+'"><input type="checkbox" '+(on?'checked':'')+' onchange="marcar(\''+jsq(key)+'\',\''+jsq(k)+'\',this)"><span class="t">'+esc(i.nombre)+'</span><span class="q">'+esc(i.cant)+'</span></label>'; }).join('')+'</div>';
   h+='<div class="card"><b>💸 ¿Cuánto gastaste?</b><div class="row" style="margin-top:8px"><input class="in" id="gMonto" inputmode="numeric" placeholder="$ 45.300"><button class="btn pri" onclick="gastoRapido()">Anotar</button></div>'+
     '<div class="sub" style="margin-top:6px">Este mes: $'+n0(d.gastos.total)+' de $'+n0(d.gastos.presupuesto)+'</div></div>';
   $('mas').innerHTML=h;
 }
 function marcar(key,k,el){ var m=lsGet(key,{}); if(el.checked) m[k]=1; else delete m[k]; lsSet(key,m); el.parentNode.classList.toggle('tachado',el.checked); }
-function gastoRapido(){ var m=$('gMonto').value; if(!m) return; var cat={semanal:'Super semanal',mensual:'Super mensual',ambas:'Super (mensual + semanal)'}[S.listaTipo];
+function gastoRapido(){ var m=$('gMonto').value; if(!m) return; var cat='Super semanal';
   call('apiGasto',m,cat,'').then(function(g){ $('gMonto').value=''; toast('💸 Anotado. Mes: $'+n0(g.total)); }); }
 function pintarStock(d){
   S.data.stock=d;
@@ -703,6 +706,7 @@ function pintarStock(d){
     '<textarea class="in" id="txtStock" placeholder="Ej: 1 kg de pollo, 8 huevos, 3 latas de atún, 2 kg de papa"></textarea>'+
     '<div class="btns"><button class="btn pri" id="btnStk" onclick="interpretarStock()">Interpretar</button></div><div id="prevStock"></div></div>';
   h+='<div class="card"><div class="row between"><b>Tu stock</b><span class="sub">'+(d.fecha?'cargado el '+esc(d.fecha):'')+'</span></div>'+
+    '<div class="sub" style="margin-top:4px">Tocá 📭 en lo que esté abierto (latas, puré, etc.): la semana lo usa primero y "La comí" lo va descontando.</div>'+
     '<input class="in" id="qStock" placeholder="Filtrar…" oninput="filtrarStock()" style="margin:8px 0">'+
     '<label class="sub row" style="margin-bottom:4px"><input type="checkbox" id="soloCon" onchange="filtrarStock()" checked style="accent-color:var(--acc)"> Solo lo que tengo</label><div id="listaStock"></div>'+
     '<div class="btns"><button class="btn pri" onclick="guardarStock()">Guardar cambios</button><button class="btn ghost" onclick="vaciarStock()">Vaciar todo</button></div></div>';
@@ -712,9 +716,10 @@ function filtrarStock(){
   var q=norm(($('qStock')||{}).value||''), solo=$('soloCon').checked, d=S.data.stock;
   var r=d.items.filter(function(i){ return (!solo||i.g>0||q) && (!q||norm(i.nombre).indexOf(q)>=0); });
   $('listaStock').innerHTML=r.length?r.map(function(i){ var idx=d.items.indexOf(i);
-    return '<div class="stk"><span class="t">'+esc(i.nombre)+(i.gpp&&i.g&&!/cuchar|vaso|medida/.test(i.pieza)?'<br><span class="sub">≈ '+n1(i.g/i.gpp)+' '+esc(plural(i.pieza,i.g/i.gpp))+'</span>':'')+'</span><input class="in" inputmode="numeric" value="'+(i.g||'')+'" placeholder="0" onchange="S.data.stock.items['+idx+'].nuevo=this.value"><span class="u">g</span></div>'; }).join('')
+    return '<div class="stk"><button class="x" title="Abierto en la heladera" style="border:0;background:none;font-size:17px;opacity:'+(i.abierto?1:.35)+'" onclick="marcarAbierto(\''+jsq(i.nombre)+'\','+(!i.abierto)+')">📭</button><span class="t">'+esc(i.nombre)+(i.gpp&&i.g&&!/cuchar|vaso|medida/.test(i.pieza)?'<br><span class="sub">≈ '+n1(i.g/i.gpp)+' '+esc(plural(i.pieza,i.g/i.gpp))+'</span>':'')+'</span><input class="in" inputmode="numeric" value="'+(i.g||'')+'" placeholder="0" onchange="S.data.stock.items['+idx+'].nuevo=this.value"><span class="u">g</span></div>'; }).join('')
     :'<div class="empty">'+(solo&&!q?'Vacío. Cargalo arriba o buscá un alimento.':'Sin resultados')+'</div>';
 }
+function marcarAbierto(n,v){ call('apiAbierto',n,v).then(function(d){ S.data.stock=d; filtrarStock(); toast(v?'📭 Marcado como abierto: la semana lo usa primero':'Listo'); }); }
 function guardarStock(){
   var c=S.data.stock.items.filter(function(i){return i.nuevo!==undefined;}).map(function(i){return {nombre:i.nombre,gramos:Number(String(i.nuevo).replace(',','.'))||0};});
   if(!c.length){ toast('No cambiaste nada'); return; }
@@ -801,7 +806,7 @@ function guardarNueva(){
 function pintarAjustes(a){
   S.data.aj=a;
   var num=function(id,lab,v,ph){ return '<div><label class="f">'+lab+'</label><input class="in" id="a_'+id+'" inputmode="decimal" value="'+esc(v)+'" placeholder="'+(ph||'')+'"></div>'; };
-  var h='<div class="card"><b>🎯 Objetivos</b><div class="grid2">'+num('kcal_dia','Calorías por día',a.kcal_dia)+num('prot_dia','Proteína (g)',a.prot_dia)+num('peso_objetivo','Peso objetivo',String(a.peso_objetivo).replace('.',','))+num('pasos_objetivo','Pasos por día',a.pasos_objetivo)+
+  var h='<div class="card"><b>🎯 Objetivos</b><div class="grid2">'+num('kcal_dia','Calorías lunes a viernes',a.kcal_dia)+num('kcal_semana','Calorías por semana',a.kcal_semana)+num('prot_dia','Proteína (g)',a.prot_dia)+num('peso_objetivo','Peso objetivo',String(a.peso_objetivo).replace('.',','))+num('pasos_objetivo','Pasos por día',a.pasos_objetivo)+
     num('kcal_libre','Comida libre (kcal)',a.kcal_libre)+num('max_dia_permitido','Tope día permitido',a.max_dia_permitido)+num('presupuesto_mes','Presupuesto mes ($)',a.presupuesto_mes)+'</div>'+
     '<label class="f">Semana A empieza el</label><input class="in" id="a_fecha_inicio" type="date" value="'+esc(a.fecha_inicio)+'">'+
 
@@ -826,7 +831,7 @@ function guardarAg(id,hora,texto){ var i=core.apiAgenda(S.agendaTipo).find(funct
 function borrarAg(id){ if(!confirm('¿Sacar esto de tu día?')) return; call('apiBorrarAgenda',id).then(function(){ pintarAgenda(S.agendaTipo); }); }
 function nuevoAg(){ call('apiGuardarAgenda',{tipo_dia:S.agendaTipo,hora:'12:00',texto:'Nueva actividad'}).then(function(){ pintarAgenda(S.agendaTipo); toast('Agregado a las 12:00: cambiá la hora y el texto'); }); }
 function guardarAjustes(){
-  var a={}; ['kcal_dia','prot_dia','peso_objetivo','pasos_objetivo','kcal_libre','max_dia_permitido','presupuesto_mes'].forEach(function(k){ a[k]=$('a_'+k).value.replace(/\./g,k==='peso_objetivo'?'.':'').replace(',','.'); });
+  var a={}; ['kcal_dia','kcal_semana','prot_dia','peso_objetivo','pasos_objetivo','kcal_libre','max_dia_permitido','presupuesto_mes'].forEach(function(k){ a[k]=$('a_'+k).value.replace(/\./g,k==='peso_objetivo'?'.':'').replace(',','.'); });
   a.fecha_inicio=$('a_fecha_inicio').value; a.gustos=$('a_gustos').value;
   call('apiGuardarAjustes',a).then(function(r){ pintarAjustes(r); toast('✅ Guardado'); });
 }

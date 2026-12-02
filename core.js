@@ -9,10 +9,12 @@ export const COMIDAS = ['Desayuno', 'Almuerzo', 'Merienda', 'Cena'];
 export const DIAS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 export const DIAS_LARGO = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 export const ESPECIALES = ['FAMILIA', 'LIBRE', 'PERMITIDO'];
-export const OBJETIVO_COMIDA = { Desayuno: [430, 32], Almuerzo: [520, 48], Merienda: [340, 30], Cena: [570, 50] };
+export const OBJETIVO_COMIDA = { Desayuno: [400, 30], Almuerzo: [560, 45], Merienda: [340, 33], Cena: [350, 32] };
 export const TABLAS = ['config', 'alimentos', 'recetas', 'ingredientes', 'plantilla', 'semana', 'rutina', 'comidas', 'diario', 'entrenos', 'gastos', 'recordatorios', 'agenda'];
 export const TIPOS_DIA = { laboral: 'Lunes a viernes', sabado: 'Sábado', domingo: 'Domingo' };
-const GRUPO = { Desayuno: 'Desayuno', Merienda: 'Merienda', Almuerzo: 'Principal', Cena: 'Principal' };
+// La cena es liviana (proteína + ensalada): tiene su propio grupo de recetas
+const GRUPO = { Desayuno: 'Desayuno', Merienda: 'Merienda', Almuerzo: 'Principal', Cena: 'Cena' };
+const ES_PRINCIPAL = c => c === 'Almuerzo' || c === 'Cena';
 const EMOJI_COMIDA = { Desayuno: '☕', Almuerzo: '🍽️', Merienda: '🧉', Cena: '🌙', Snack: '🍎' };
 const ORDEN_CAT = ['Carnicería', 'Verdulería', 'Lácteos y fiambres', 'Panadería', 'Almacén', 'Suplementos'];
 const EMOJI_CAT = { 'Carnicería': '🥩', 'Lácteos y fiambres': '🧀', 'Verdulería': '🥬', 'Panadería': '🍞', 'Almacén': '🥫', 'Suplementos': '💊' };
@@ -100,7 +102,8 @@ export function crearCore(D, opts) {
   const C = (k, def) => { const v = D.config[k]; return v === null || v === undefined || v === '' ? def : v; };
   const kcalDia = () => Number(C('kcal_dia', 2200));
   const protDia = () => Number(C('prot_dia', 170));
-  const kcalSemana = () => kcalDia() * 7;
+  // kcal_dia = objetivo de lunes a viernes; kcal_semana = total semanal (la diferencia es para los libres del finde)
+  const kcalSemana = () => Number(C('kcal_semana', kcalDia() * 7));
   const TZ = () => C('zona_horaria', 'America/Argentina/Buenos_Aires');
   function partes(d) {
     const o = {};
@@ -282,7 +285,7 @@ export function crearCore(D, opts) {
     const previa = {};
     for (let i = 1; i <= 7; i++) { const d = guard[addDias(lunes, -i)]; if (d) COMIDAS.forEach(c => { const r = buscarReceta(d[c]); if (r) previa[r.id] = (previa[r.id] || 0) + 1; }); }
     const pools = {}, topes = {};
-    ['Desayuno', 'Merienda', 'Principal'].forEach(gr => {
+    ['Desayuno', 'Merienda', 'Principal', 'Cena'].forEach(gr => {
       pools[gr] = poolDe(gr);
       const n = slots.filter(s => GRUPO[s.c] === gr).length;
       topes[gr] = modo === 'stock' ? 99 : Math.max(2, Math.ceil(n / Math.max(1, pools[gr].length)));
@@ -295,6 +298,8 @@ export function crearCore(D, opts) {
       const rg = rasgos(r), id = r.id, u = uso[id] || 0;
       const hoy = recsDelDia(s.f, s.c), ayer = recsDelDia(addDias(s.f, -1));
       let k = 0;
+      // lo abierto en la heladera (latas, puré…) se usa en los primeros días
+      Object.keys(rg.g).forEach(a => { const f = buscarAlimento(a); if (f && f.abierto && Number(f.stock_g) > 0 && diffDias(desde, s.f) <= 2) k -= 35; });
       if (hoy.some(x => x.id === id)) k += 60;
       if (ayer.some(x => x.id === id)) k += modo === 'stock' ? 4 : 25;
       if (modo === 'stock') {
@@ -575,6 +580,12 @@ export function crearCore(D, opts) {
     return { sem, manana: m, tarde: t, finde: f, texto: 'Semana ' + sem + ' de cinta · ' + (finde ? f : 'Mañana: ' + m + ' · Tarde: ' + t) };
   }
   const planCardio = fecha => cardioDe(fecha).texto;
+  /** Nombre del día de fuerza (columna grupo de la rutina) o los primeros ejercicios. */
+  function grupoDia(f) { const r = rutinaDia(dow(f)); if (!r.length) return ''; return r.find(x => x.grupo) ? r.find(x => x.grupo).grupo : r.slice(0, 2).map(x => x.ejercicio).join(', '); }
+  function entrenoTxt(f) {
+    const r = rutinaDia(dow(f)), c = cardioDe(f);
+    return (r.length ? '🏋️ ' + grupoDia(f) + ': ' + r.map(x => x.ejercicio + ' ' + x.series + '×' + (x.reps_min === x.reps_max ? x.reps_min : x.reps_min + '–' + x.reps_max)).join(' · ') + '  ' : '') + '🚶 Cinta: ' + (r.length || (dow(f) % 6) ? 'mañana ' + c.manana + ' · tarde ' + c.tarde : c.finde);
+  }
 
   /* ---------- Dieta semanal ---------- */
   function rangoDieta() {
@@ -608,7 +619,7 @@ export function crearCore(D, opts) {
         comidas.push({ comida: c, rec });
       });
       if (completo && comidas.length === 4) { kcalT += k; protT += pr; diasCompletos++; }
-      dias.push({ fecha: f, comidas, kcal: k, prot: pr });
+      dias.push({ fecha: f, comidas, kcal: k, prot: pr, entreno: entrenoTxt(f) });
     }
     const freezer = [], heladera = {};
     carnes.forEach(x => {
@@ -692,9 +703,10 @@ export function crearCore(D, opts) {
     h.push('<h2>Menú día por día</h2>');
     d.dias.forEach(dia => {
       h.push('<table><tr><th colspan="3">' + capital(fechaCorta(dia.fecha)) + '</th></tr>');
+      if (dia.entreno) h.push('<tr><td class="c">Entreno</td><td colspan="2" class="ing">' + esc(dia.entreno) + '</td></tr>');
       dia.comidas.forEach(x => {
         if (x.especial) {
-          const t = { FAMILIA: 'Comida familiar: serví primero proteína y ensalada, y pesá el plato', LIBRE: x.comida === 'Desayuno' ? 'Desayuno afuera: café con leche + tostado o 2 medialunas como mucho (~430 kcal)' : 'Comida libre (~600 kcal, 40 g de proteína)', PERMITIDO: 'Permitido del finde (la app te dice cuánto)' }[String(x.especial).toUpperCase()] || x.especial;
+          const t = { FAMILIA: 'Comida familiar: serví primero proteína y ensalada, y pesá el plato', LIBRE: x.comida === 'Desayuno' ? 'Desayuno afuera: café con leche + tostado o 2 medialunas como mucho (~400 kcal)' : 'Comida libre (~600 kcal, 40 g de proteína)', PERMITIDO: 'Comida libre: disfrutala sin contar 🍕' }[String(x.especial).toUpperCase()] || x.especial;
           h.push('<tr><td class="c">' + x.comida + '</td><td class="esp" colspan="2">' + esc(t) + '</td></tr>');
           return;
         }
@@ -763,6 +775,15 @@ export function crearCore(D, opts) {
     porciones = Number(porciones) || 1;
     agregarComida({ fecha, comida, descripcion: rec.nombre + (porciones !== 1 ? ' ×' + porciones : ''), kcal: r0(rec.kcal * porciones), prot: r1(rec.prot * porciones),
       carb: r1(rec.carb * porciones), grasa: r1(rec.grasa * porciones), origen: 'receta', receta_id: rec.id });
+    // descuenta del stock lo que usó la receta (si lo tenías cargado)
+    rec._ing.forEach(it => {
+      const f = buscarAlimento(it.alimento_id);
+      if (!f || !(Number(f.stock_g) > 0)) return;
+      f.stock_g = r0(Math.max(0, Number(f.stock_g) - it.gramos * porciones));
+      if (!f.stock_g) f.abierto = false;
+      escribir({ tipo: 'upsert', tabla: 'alimentos', fila: limpiarAlimento(f) });
+    });
+    invalidar();
     return api.apiHoy(fecha);
   };
   api.apiBorrarRegistro = function (fecha, id) {
@@ -882,7 +903,7 @@ export function crearCore(D, opts) {
         if (rec) { k += rec.kcal; pr += rec.prot; }
         return { comida: c, valor: rec ? rec.nombre : (v || '—'), especial: esEspecial(v), id: rec ? rec.id : '', kcal: rec ? r0(rec.kcal) : 0, hecho: !!reg[c] };
       });
-      dias.push({ fecha: d, txt: capital(DIAS_LARGO[dow(d)]) + ' ' + Number(d.slice(8)), hoy: d === hoyK(), pasado: d < hoyK(), comidas, kcal: r0(k), prot: r0(pr) });
+      dias.push({ fecha: d, txt: capital(DIAS_LARGO[dow(d)]) + ' ' + Number(d.slice(8)), hoy: d === hoyK(), pasado: d < hoyK(), comidas, kcal: r0(k), prot: r0(pr), entreno: grupoDia(d) });
     }
     const r = rangoDieta();
     return { lunes: lun, titulo: fechaCorta(lun) + ' al ' + fechaCorta(addDias(lun, 6)), dias, esActual: lun === lunesDe(hoyK()),
@@ -931,8 +952,10 @@ export function crearCore(D, opts) {
   api.apiStock = function () {
     const f = D.config.stock_fecha;
     return { fecha: f ? capital(fechaCorta(String(f).slice(0, 10))) : '', items: D.alimentos.filter(x => x.frecuencia !== 'No compro' || Number(x.stock_g) > 0).sort((a, b) => a.nombre.localeCompare(b.nombre))
-      .map(x => ({ nombre: x.nombre, cat: x.categoria, g: r0(x.stock_g), pieza: x.pieza || '', gpp: Number(x.g_por_pieza) || 0, unidad: x.unidad || '' })) };
+      .map(x => ({ nombre: x.nombre, cat: x.categoria, g: r0(x.stock_g), pieza: x.pieza || '', gpp: Number(x.g_por_pieza) || 0, unidad: x.unidad || '', abierto: !!x.abierto })) };
   };
+  api.apiAbierto = function (nombre, abierto) { const f = buscarAlimento(nombre); if (!f) throw new Error('No encontré ' + nombre); f.abierto = !!abierto; escribir({ tipo: 'upsert', tabla: 'alimentos', fila: limpiarAlimento(f) }); invalidar(); return api.apiStock(); };
+  api.abiertos = () => D.alimentos.filter(f => f.abierto && Number(f.stock_g) > 0).map(f => ({ nombre: f.nombre, g: r0(f.stock_g) }));
   api.apiGuardarStock = function (cambios) { cambiarStock(cambios.map(c => ({ nombre: c.nombre, gramos: Number(c.gramos) || 0, modo: 'set' }))); setConfig({ stock_fecha: hoyK() }); return api.apiStock(); };
   api.apiVaciarStock = function () { cambiarStock(D.alimentos.filter(f => Number(f.stock_g) > 0).map(f => ({ nombre: f.id, gramos: 0, modo: 'set' }))); return api.apiStock(); };
   api.apiSumarStock = function (items) { cambiarStock(items.map(i => ({ nombre: i.nombre, gramos: Number(i.gramos) || 0, modo: 'sumar' }))); setConfig({ stock_fecha: hoyK() }); return api.apiStock(); };
@@ -1024,7 +1047,7 @@ export function crearCore(D, opts) {
   /* ---------- Ajustes ---------- */
   api.apiAjustes = function () {
     const c = D.config;
-    return { kcal_dia: kcalDia(), prot_dia: protDia(), peso_objetivo: Number(C('peso_objetivo', 80)), pasos_objetivo: Number(C('pasos_objetivo', 8000)),
+    return { kcal_dia: kcalDia(), kcal_semana: kcalSemana(), prot_dia: protDia(), peso_objetivo: Number(C('peso_objetivo', 80)), pasos_objetivo: Number(C('pasos_objetivo', 8000)),
       presupuesto_mes: Number(C('presupuesto_mes', 200000)), kcal_familia: Number(C('kcal_familia', 750)), kcal_libre: Number(C('kcal_libre', 650)),
       max_dia_permitido: Number(C('max_dia_permitido', 3000)), fecha_inicio: fechaInicio(), usar_whey: usaWhey(), gustos: C('gustos', ''),
       telegram: !!c.telegram_chat_id, recordatorios: D.recordatorios.slice().sort((a, b) => String(a.hora).localeCompare(String(b.hora)))
@@ -1032,7 +1055,7 @@ export function crearCore(D, opts) {
   };
   api.apiGuardarAjustes = function (a) {
     const cambios = {};
-    ['kcal_dia', 'prot_dia', 'pasos_objetivo', 'presupuesto_mes', 'kcal_familia', 'kcal_libre', 'max_dia_permitido'].forEach(k => { const x = numero(a[k]); if (x !== null && x > 0) cambios[k] = r0(x); });
+    ['kcal_dia', 'kcal_semana', 'prot_dia', 'pasos_objetivo', 'presupuesto_mes', 'kcal_familia', 'kcal_libre', 'max_dia_permitido'].forEach(k => { const x = numero(a[k]); if (x !== null && x > 0) cambios[k] = r0(x); });
     const p = numero(a.peso_objetivo); if (p !== null && p > 30) cambios.peso_objetivo = p;
     if (/^\d{4}-\d{2}-\d{2}$/.test(a.fecha_inicio || '')) cambios.fecha_inicio = a.fecha_inicio;
     if (a.gustos !== undefined) cambios.gustos = String(a.gustos).slice(0, 600) || null;
@@ -1051,14 +1074,18 @@ export function crearCore(D, opts) {
 
   /** Pasa el permitido a 'comida' (almuerzo o cena) y lo que había ahí va a la otra comida del día. */
   api.apiMoverPermitido = function (fecha, comida) {
-    if (GRUPO[comida] !== 'Principal') throw new Error('El permitido se mueve entre almuerzo y cena');
+    if (!ES_PRINCIPAL(comida)) throw new Error('El permitido se mueve entre almuerzo y cena');
     const plan = planDe(fecha), reg = totalesDia(fecha).comidas;
-    const origen = COMIDAS.find(c => c !== comida && GRUPO[c] === 'Principal' && String(plan[c]).toUpperCase() === 'PERMITIDO' && !reg[c]);
+    const origen = COMIDAS.find(c => c !== comida && ES_PRINCIPAL(c) && String(plan[c]).toUpperCase() === 'PERMITIDO' && !reg[c]);
     if (!origen) throw new Error('Ese día no tiene un permitido pendiente para mover');
     asegurarSemana(fecha);
-    const v = plan[comida];
+    // donde estaba el permitido va una receta de esa comida (si era la cena, una cena liviana)
+    const enSemana = {}, lun = lunesDe(fecha);
+    for (let d = lun; d <= addDias(lun, 6); d = addDias(d, 1)) COMIDAS.forEach(c => enSemana[planDe(d)[c]] = 1);
+    const pool = poolDe(GRUPO[origen]), libres = pool.filter(r => !enSemana[r.id]);
+    const elegida = (libres.length ? libres : pool)[Math.floor(Math.random() * (libres.length || pool.length))];
     setSemana(fecha, comida, 'PERMITIDO');
-    setSemana(fecha, origen, esEspecial(v) ? '' : v);
+    setSemana(fecha, origen, elegida ? elegida.id : '');
     invalidar();
     return api.apiHoy(fecha);
   };
